@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import * as oidc from "openid-client";
 import { Router, type IRouter, type NextFunction, type Request, type Response } from "express";
 import {
-  SESSION_TTL_MS,
   clearSessionCookie,
   isMicrosoft,
   readSession,
@@ -13,10 +12,9 @@ import { isDbConfigured } from "../db.js";
 import { sessionTtlMs, sessionTtlNow } from "./session-policy.js";
 import { noteVisit, whileAway } from "../visits.js";
 import { VIEW_AS_COOKIE, formatViewAs } from "./view-as.js";
-import { listCredentials } from "../emburse/credentials.js";
 import { allowList, isAllowed, matchesList, parseEmailList } from "./allow.js";
 import { isSuperEmail } from "../dutch-miller/users.js";
-import { APPS, APP_COOKIE, APP_LABEL, appsFor, isAppKey, type AppKey } from "./apps.js";
+import { canUseApp } from "./apps.js";
 export { isAllowed } from "./allow.js";
 
 /** Entry count, for the boot log — never the addresses themselves. */
@@ -287,106 +285,62 @@ authRouter.get("/auth/user", (req: Request, res: Response) => {
     viewingAs: req.viewingAs
       ? { real: req.viewingAs.real.email, viewed: req.viewingAs.viewed }
       : null,
-    // WHICH APP. Judged on the real person, like isAdmin above: a view
-    // changes whose data is on screen, never which product you are in.
+    // MAY THEY USE THIS APP. Judged on the real person, like isAdmin
+    // above: a view changes whose data is on screen, never whether the
+    // product itself is theirs.
     //
     // With sign-in off there is nobody to assign, so everything is on —
     // the same answer isAdmin gives, for the same reason.
-    apps: realAppsFor(req),
-    app: realAppFor(req),
+    hasAccess: realHasAccess(req),
   });
 });
 
 /**
- * Every app this request's identity may use.
+ * May this request's identity use MOJO Partners at all?
  *
- * The VIEWED person inside a view: somebody assigned to one product
- * should be seen in that product's shell, and "they are assigned to
- * nothing" is one of the most useful things a view can show. The exit
- * does not depend on it — Stop viewing is driven by `viewingAs`, and
- * the nothing-assigned screen carries it too.
+ * The VIEWED person inside a view: somebody not assigned should be
+ * seen as not assigned, and that is one of the most useful things a
+ * view can show. The exit does not depend on it — Stop viewing is
+ * driven by `viewingAs`, and the nothing-assigned screen carries it
+ * too.
  */
-function realAppsFor(req: Request): AppKey[] {
-  if (!isAuthConfigured()) return [...APPS];
-  return req.user ? appsFor(req.user.email, req.user.via ?? "microsoft") : [];
-}
-
-/** The one they are in, from the cookie, narrowed to what they hold. */
-function realAppFor(req: Request): AppKey | null {
-  const mine = realAppsFor(req);
-  if (mine.length === 0) return null;
-  const want = req.cookies?.[APP_COOKIE];
-  return isAppKey(want) && mine.includes(want) ? want : mine[0]!;
+function realHasAccess(req: Request): boolean {
+  if (!isAuthConfigured()) return true;
+  return Boolean(req.user) && canUseApp(req.user!.email, req.user!.via ?? "microsoft");
 }
 
 /**
- * Switch app.
+ * Refuse a request from somebody not assigned to MOJO Partners.
  *
- * A preference, stored in a cookie, and checked on the way in AND on the
- * way out: a cookie naming an app somebody does not hold is ignored
- * everywhere it is read, so setting it by hand buys nothing. Refused
- * outright here as well, because an endpoint that silently does nothing is
- * worse to debug than one that says no.
+ * Once a second product's shell and this one shared a sign-in, so this
+ * guarded one route group against the other's. The second product is
+ * gone, but the shape is kept: the routes are on the same origin and a
+ * signed-in account reaching for them is still worth refusing by rule
+ * rather than by the page simply not linking here.
  */
-authRouter.post("/auth/app", (req: Request, res: Response) => {
-  const want = String((req.body as { app?: unknown } | undefined)?.app ?? "");
-  const mine = realAppsFor(req);
-  if (!isAppKey(want) || !mine.includes(want)) {
-    res.status(403).json({ error: "You do not have access to that app." });
-    return;
-  }
-  res.cookie(APP_COOKIE, want, {
-    // Which app you prefer is not a session. It outlives one on
-    // purpose, so signing back in does not land you in the other
-    // product.
-    httpOnly: false, sameSite: "lax", secure: true, path: "/",
-    maxAge: SESSION_TTL_MS,
-  });
-  res.json({ app: want, apps: mine });
-});
-
-/**
- * Refuse a request that belongs to an app this person does not hold.
- *
- * The shell hides the other product's pages, and hiding is not access
- * control: the routes are still on the same origin and a signed-in person
- * can call them. This is the part that actually separates the two.
- */
-export function requireApp(app: AppKey) {
+export function requireApp() {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!isAuthConfigured()) { next(); return; }
-    // The viewed person, so a view cannot read a product they do not
+    // The viewed person, so a view cannot read access they do not
     // hold. Writes are refused while viewing regardless.
     const real = req.user;
-    if (real && appsFor(real.email, real.via ?? "microsoft").includes(app)) { next(); return; }
-    // A signed-in account reaching for the other product. Ordinary when
+    if (real && canUseApp(real.email, real.via ?? "microsoft")) { next(); return; }
+    // A signed-in account reaching for the app anyway. Ordinary when
     // it is a stale tab; a pattern when it is not, which is why it goes
     // on the record rather than only into a 403.
     void import("../dutch-miller/audit.js").then(({ audit, requestMeta }) => audit({
       action: "access.denied",
-      // Tagged with the product that refused it, so an Emburse route
-      // being turned down never appears on the Dutch Miller security
-      // page. It is still recorded; it is simply the other product's
-      // business.
-      app,
+      app: "dutch-miller",
       subject: real?.email ?? "",
       actor: req.user?.email ?? "",
       actorReal: real?.email ?? "",
-      detail: `app ${app}`,
+      detail: "app dutch-miller",
       ...requestMeta(req as never),
     })).catch(() => {});
-    res.status(403).json({ error: `You do not have access to ${APP_LABEL[app]}.` });
+    res.status(403).json({ error: "You do not have access to MOJO Partners." });
   };
 }
 
-/**
- * Who an admin can look at, and swapping to one of them.
- *
- * The candidates are the people with an Emburse login stored, because those
- * are the people the automation acts for and therefore the people whose view
- * is worth watching. Whose-and-whether only — `listCredentials` never
- * returns a password, and nothing here goes near one.
- */
 /**
  * Write one event, without making the caller wait or care.
  *
@@ -396,19 +350,6 @@ export function requireApp(app: AppKey) {
  * an audit write that can fail a sign-in turns a logging problem into
  * an outage.
  */
-/**
- * Whose log an event about this person belongs in.
- *
- * Empty — meaning both — when they hold both products, or when we
- * cannot tell. Erring toward shared is the right way round: an event
- * in one log too many is noise, and one in none at all is a gap.
- */
-function appScopeFor(email: string): string {
-  if (!email) return "";
-  const mine = appsFor(email, "microsoft");
-  return mine.length === 1 ? mine[0]! : "";
-}
-
 function logEvent(
   req: Request,
   action: "signin.ok" | "session.ended" | "viewas.started" | "viewas.ended",
@@ -416,11 +357,7 @@ function logEvent(
 ): void {
   void import("../dutch-miller/audit.js").then(({ audit, requestMeta }) => audit({
     action,
-    // Tagged by what the person actually holds. Somebody who only has
-    // Emburse signing in is not a Dutch Miller matter and does not
-    // belong on its security page; somebody who holds both is, so
-    // their sign-in stays shared and appears in either log.
-    app: appScopeFor(e.subject ?? e.actor ?? ""),
+    app: "dutch-miller",
     subject: e.subject,
     actor: e.actor ?? e.subject,
     actorReal: req.viewingAs?.real.email ?? req.user?.email ?? "",
@@ -431,27 +368,6 @@ function logEvent(
     ...requestMeta(req as never),
   })).catch(() => {});
 }
-
-authRouter.get("/auth/view-as/people", async (req: Request, res: Response) => {
-  const real = req.viewingAs?.real ?? req.user;
-  if (isAuthConfigured() && !isAdminUser(real)) {
-    res.status(403).json({ error: "Only an administrator can view as somebody else." });
-    return;
-  }
-  if (!isDbConfigured()) { res.json({ people: [] }); return; }
-  try {
-    const people = (await listCredentials()).map((c) => ({
-      email: c.userEmail,
-      loginEmail: c.loginEmail,
-      lastOkAt: c.lastOkAt,
-      needsReentry: c.needsReentry,
-      lastError: c.lastError,
-    }));
-    res.json({ people });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
-  }
-});
 
 /**
  * Start or stop viewing as somebody.
@@ -622,8 +538,8 @@ authRouter.get("/callback", async (req: Request, res: Response) => {
      * one they do not hold exactly as before — this widens the front
      * door to people who already had a room behind it.
      */
-    const holds = appsFor(email, "microsoft");
-    if (holds.length === 0) {
+    const holds = canUseApp(email, "microsoft");
+    if (!holds) {
       // Authenticated in the tenant, assigned to nothing. Worth
       // recording: it is a real account somebody signed into,
       // reaching for an app they have not been given.
@@ -682,7 +598,7 @@ authRouter.get("/logout", (req: Request, res: Response) => {
 const shell = (title: string, body: string): string => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title} · MOJO Expense</title>
+<title>${title} · MOJO Partners</title>
 <style>
   body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
        display:grid;place-items:center;min-height:100vh;margin:0;background:#fafafa;color:#18181b}
@@ -693,22 +609,13 @@ const shell = (title: string, body: string): string => `<!doctype html>
     padding:.55rem 1.1rem;border-radius:.5rem;font-size:.875rem;font-weight:600}
 </style></head><body><div class="card">${body}</div></body></html>`;
 
-/**
- * Signed in, assigned to nothing.
- *
- * Names BOTH lists, because there are two products and the page
- * cannot know which one they were reaching for. It used to name
- * MOJO Expense and AUTH_ALLOWED only, which sent a partner who had
- * been given the dealer app to ask about a list that was never
- * going to mention them.
- */
+/** Signed in, not assigned to MOJO Partners. */
 const deniedPage = (email: string): string =>
   shell(
     "Access denied",
     `<h1>Access denied</h1>
-     <p>${escapeHtml(email)} signed in, but is not assigned to anything here yet.</p>
-     <p>Ask an administrator to add you to <code>AUTH_ALLOWED</code> for MOJO Expense,
-     or to <code>DUTCH_MILLER_ALLOWED</code> for the partner portal.</p>
+     <p>${escapeHtml(email)} signed in, but is not assigned to MOJO Partners yet.</p>
+     <p>Ask an administrator to add you to <code>DUTCH_MILLER_ALLOWED</code>.</p>
      <a href="/api/logout">Sign out</a>`,
   );
 

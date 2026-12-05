@@ -4,7 +4,6 @@ import {
   Building2, ChevronRight, Crown, Layers, Mail, Settings2, ShieldCheck,
   SlidersHorizontal, Users,
 } from "lucide-react";
-import { AppSwitcher } from "@/components/app-switcher";
 import { DmStopViewing } from "@/components/dm-stop-viewing";
 import { UserMenu } from "@/components/user-menu";
 import { DmRfidInstructionsPage } from "@/pages/dm-rfid-instructions";
@@ -23,7 +22,7 @@ import { DmRegistrationPage } from "@/pages/dm-registration";
 import { AddPage } from "@/components/add-page";
 import { DmTemplatePage } from "@/pages/dm-template";
 import { openAccount, slugInPath } from "@/lib/partner";
-import type { AppKey, SessionUser } from "@/lib/api";
+import type { SessionUser } from "@/lib/api";
 
 /**
  * Dutch Miller — the second app on this deployment.
@@ -220,13 +219,9 @@ function useRoute(routes: readonly string[]): [string, (route: string) => void] 
 export function DutchMillerApp({
   user,
   isAdmin,
-  apps,
-  onSwitchApp,
 }: {
   user: SessionUser | null;
   isAdmin: boolean;
-  apps: AppKey[];
-  onSwitchApp: (next: AppKey) => void;
 }) {
   const me = useQuery({
     queryKey: ["dm-me"],
@@ -417,22 +412,12 @@ export function DutchMillerApp({
               ))}
             </select>
           )}
-            {/* Navigation, so it sits beside the product name rather than
-                under somebody's photograph. */}
-          <AppSwitcher
-            apps={apps}
-            app="dutch-miller"
-            onSwitch={onSwitchApp}
-            viewingAs={Boolean(access?.viewingAs)}
-          />
         </div>
         <div className="flex items-center gap-3">
           <DmStopViewing viewingAs={access?.viewingAs ?? null} />
           {user && (
             <UserMenu
               user={user}
-              isAdmin={isAdmin}
-              product="dutch-miller"
               dmDestinations={admin}
               onDmGo={(key) => { setHistoryFor(""); go(`admin/${key}`); }}
             />

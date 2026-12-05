@@ -4,7 +4,9 @@ modules = ["nodejs-24"]
 channel = "stable-24_05"
 # Chromium from the host rather than Playwright's download. Playwright's build
 # is linked against libraries this image does not carry, so it installs and
-# then fails to launch; this one was built for the machine it runs on.
+# then fails to launch; this one was built for the machine it runs on. Used
+# only by the Dutch Miller UI test scripts (scripts/test-arrange-ui.ts,
+# scripts/test-template-ui.ts), not by the running app.
 packages = ["chromium"]
 
 [env]
@@ -15,7 +17,8 @@ run = "pnpm run dev"
 
 [deployment]
 # Reserved VM, not autoscale: the process must stay alive between requests
-# so the SharePoint poll in server/import/sync.ts actually fires overnight.
+# so the in-process reminder scheduler (server/dutch-miller/reminders.ts)
+# actually fires on its own, without a request waking it up.
 deploymentTarget = "vm"
 build = ["pnpm", "run", "build"]
 run = ["pnpm", "run", "start"]

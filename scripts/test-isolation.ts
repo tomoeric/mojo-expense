@@ -72,7 +72,7 @@ app.use((req, res, next) => (req.path === "/api/dutch-miller/rfid/upload"
 app.use(cookieParser());
 app.use(authMiddleware);
 app.use(viewAsMiddleware);
-app.use("/api/dutch-miller", requireApp("dutch-miller"), dutchMillerRouter);
+app.use("/api/dutch-miller", requireApp(), dutchMillerRouter);
 
 const server = app.listen(0);
 await new Promise<void>((done) => server.once("listening", () => done()));
