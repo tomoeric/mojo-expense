@@ -5,8 +5,8 @@ export function SignIn({ authConfigured }: { authConfigured: boolean }) {
   return (
     <div className="grid min-h-screen place-items-center px-5">
       <div className="w-full max-w-sm text-center">
-        <h1 className="text-xl font-extrabold tracking-tight">MOJO Expense</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Emburse reviewer console</p>
+        <h1 className="text-xl font-extrabold tracking-tight">MOJO Partners</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Dealer &amp; partner portal</p>
 
         {authConfigured ? (
           <>

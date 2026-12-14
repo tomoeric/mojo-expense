@@ -1149,7 +1149,7 @@ dutchMillerRouter.post("/mail-test", requireDmAdmin, async (req: Request, res: R
     return;
   }
   try {
-    await sendMail(to, "MOJO Expense — test message", layout(
+    await sendMail(to, "MOJO Partners — test message", layout(
       "Mail is working",
       `<p style="margin:0 0 12px;font-size:15px">If you are reading this, Dutch Miller can
          send invitations and sign-in links.</p>
