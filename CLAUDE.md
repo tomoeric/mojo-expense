@@ -739,9 +739,34 @@ first group, with three separate legal entities beneath it.
   top-level partner as the group, then move `acct_dutchmiller` under it and
   rename it. Its own setting rows stay on it, so nothing it set is lost; the
   group starts with none, so it follows the platform default until set.
-- `scripts/test-entity-groups.ts`. Not covered by it: the HTTP routes for
-  create-with-parent and the reset buttons, and a browser pass over the new
-  partner list and assignment form.
+- **A group is ONLY a parent, never a workplace** (owner, 2026-12-16). The
+  scoping middleware in `routes.ts` refuses any request whose resolved account
+  has entities: 403 `isGroup: true`, naming the entities. That is the control;
+  the partner list drops "Open Account" and the counts for a group and the header
+  switcher lists workplaces only, but hiding is never the control. A group with
+  no entities is by the model a standalone partner (there is no is-group flag),
+  so it opens normally until its first entity exists.
+- **A group cannot be deactivated while any entity is active**
+  (`setAccountStatus` returns a problem naming them; the Manage dialog disables
+  the button and says why). Deactivate the entities first.
+- **A path CAN be changed, and the old one keeps working.** `changeAccountSlug`
+  (`POST /accounts/:id/slug`, account administrator only, "Path" box in Manage)
+  writes the retired path to `dm_account_aliases` in one transaction with the
+  update. `getAccountBySlug` falls back to the alias, so emailed links and
+  bookmarks resolve; the shell then forwards to the current path. An alias is
+  never a way in on its own: the scoping middleware resolves it and then applies
+  the same scope check, so somebody who does not hold the account gets the same
+  403. A retired path cannot be reused by `createAccount` or by another
+  account's change; its own account may take it back, which releases the alias.
+  The account id never changes, so a rename or path change moves no records.
+- `scripts/test-entity-groups.ts` (model, sections 10 and 11 cover the
+  deactivation guard and the path change) and `scripts/test-group-routes.ts`
+  (HTTP: group refused, alias scoped, route is account-admin only). NOT built or
+  not covered: a screen to set group-level shared settings (the inheritance still
+  works server-side, but a group can no longer be opened to set them, so
+  nothing can be set at group level from the UI now); the reset buttons over
+  HTTP; a browser pass over the partner list, Manage dialog and the path-forward
+  redirect.
 
 ### Two switches, and they are not the same
 

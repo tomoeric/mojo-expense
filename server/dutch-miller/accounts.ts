@@ -103,6 +103,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS dm_accounts_slug ON dm_accounts (slug);
 ALTER TABLE dm_accounts ADD COLUMN IF NOT EXISTS parent_id text;
 CREATE INDEX IF NOT EXISTS dm_accounts_parent ON dm_accounts (parent_id);
 
+/*
+ * Paths an account used to have. Changing a path leaves the old one here
+ * so every emailed link and bookmark keeps landing in the same account:
+ * the id is the ownership key and a path was only ever its address.
+ * A path in this table is HELD: nobody else can take it, because a link
+ * sent to one partner must never open another's portal.
+ */
+CREATE TABLE IF NOT EXISTS dm_account_aliases (
+  slug       text        PRIMARY KEY,
+  account_id text        NOT NULL,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  changed_by text        NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS dm_account_aliases_account ON dm_account_aliases (account_id);
+
 /**
  * Who may open which account.
  *
@@ -299,8 +314,20 @@ export async function getAccount(id: string): Promise<Account | null> {
 
 export async function getAccountBySlug(slug: string): Promise<Account | null> {
   await ensure();
+  const key = slug.trim().toLowerCase();
   const { rows } = await db().query<Db>(
-    `SELECT ${COLS} FROM dm_accounts WHERE slug = $1`, [slug.trim().toLowerCase()]);
+    `SELECT ${COLS} FROM dm_accounts WHERE slug = $1`, [key]);
+  if (rows[0]) return shape(rows[0]);
+  return aliasTarget(key);
+}
+
+/** The account a RETIRED path belongs to, or null. Never the current one. */
+export async function aliasTarget(slug: string): Promise<Account | null> {
+  await ensure();
+  const { rows } = await db().query<Db>(
+    `SELECT ${COLS} FROM dm_accounts
+      WHERE id = (SELECT account_id FROM dm_account_aliases WHERE slug = $1)`,
+    [slug.trim().toLowerCase()]);
   return rows[0] ? shape(rows[0]) : null;
 }
 
@@ -482,6 +509,11 @@ export async function createAccount(
   const bad = slugProblem(slug);
   if (bad) return { ok: false, problem: bad };
 
+  const held = await aliasTarget(slug);
+  if (held) {
+    return { ok: false, problem: `The path “${slug}” was used by ${held.name} and is kept for its old links.` };
+  }
+
   const affiliation = (input.affiliation ?? "").trim().slice(0, 80);
   const id = `acct_${slug.replace(/-/g, "")}_${Date.now().toString(36)}`;
 
@@ -532,6 +564,58 @@ export async function renameAccount(
     [id, name, affiliation]);
   void by;
   return rows[0] ? shape(rows[0]) : { problem: "That account no longer exists." };
+}
+
+/**
+ * Change an account's path.
+ *
+ * The id never moves, so nothing the account owns does either. The OLD
+ * path is kept as an alias and keeps opening the same account (the shell
+ * forwards it to the new one), because that path is in emails already
+ * sent and in bookmarks nobody can recall.
+ *
+ * A path held by another account, current or retired, is refused rather
+ * than taken. Changing back to one of this account's own retired paths
+ * is allowed and simply releases the alias.
+ */
+export async function changeAccountSlug(
+  id: string, rawSlug: string, by: string,
+): Promise<Account | { problem: string }> {
+  await ensure();
+  const current = await getAccount(id);
+  if (!current) return { problem: "That account no longer exists." };
+  const slug = rawSlug.trim().toLowerCase();
+  if (slug === current.slug) return { problem: "That is already its path." };
+  const bad = slugProblem(slug);
+  if (bad) return { problem: bad };
+
+  const taken = await db().query<{ id: string }>(
+    `SELECT id FROM dm_accounts WHERE slug = $1 AND id <> $2`, [slug, id]);
+  if (taken.rows[0]) return { problem: `The path “${slug}” is already used by another partner.` };
+  const alias = await db().query<{ account_id: string }>(
+    `SELECT account_id FROM dm_account_aliases WHERE slug = $1`, [slug]);
+  if (alias.rows[0] && alias.rows[0].account_id !== id) {
+    return { problem: `The path “${slug}” is kept for another partner's old links.` };
+  }
+
+  const client = await db().connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`DELETE FROM dm_account_aliases WHERE slug = $1`, [slug]);
+    await client.query(
+      `INSERT INTO dm_account_aliases (slug, account_id, changed_by)
+            VALUES ($1, $2, $3) ON CONFLICT (slug) DO NOTHING`,
+      [current.slug, id, by]);
+    const { rows } = await client.query<Db>(
+      `UPDATE dm_accounts SET slug = $2 WHERE id = $1 RETURNING ${COLS}`, [id, slug]);
+    await client.query("COMMIT");
+    return rows[0] ? shape(rows[0]) : { problem: "That account no longer exists." };
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw e;
+  } finally {
+    client.release();
+  }
 }
 
 /**
@@ -599,6 +683,19 @@ export async function setAccountStatus(
   const note = reason.trim();
   if (status === "inactive" && note.length < 5) {
     return { problem: "Say why this account is being deactivated." };
+  }
+  /*
+   * A group is only the parent of its entities, so switching it off while
+   * any of them still works would close the door on live partners by way
+   * of a container. Its entities are deactivated first, one at a time.
+   */
+  if (status === "inactive") {
+    const live = (await childrenOf(id)).filter((c) => c.status === "active");
+    if (live.length > 0) {
+      return {
+        problem: `Deactivate its entities first: ${live.map((c) => c.name).join(", ")}.`,
+      };
+    }
   }
   const { rows } = await db().query<Db>(
     `UPDATE dm_accounts
