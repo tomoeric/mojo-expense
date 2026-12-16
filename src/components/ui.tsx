@@ -27,7 +27,7 @@ export function SegmentedControl<T extends string>({
             onClick={() => onChange(o.value)}
             aria-pressed={on}
             className={`inline-flex items-center whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition-colors ${
-              on ? "bg-black text-white shadow-sm" : "text-muted-foreground hover:text-foreground"
+              on ? "bg-[#0a1529] text-white shadow-sm" : "text-muted-foreground hover:text-foreground"
             }`}
           >
             {on && <span className="mr-1.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />}

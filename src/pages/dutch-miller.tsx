@@ -372,22 +372,25 @@ export function DutchMillerApp({
    * partner whose wash nobody has filled in.
    */
   const header = (
-    <header className="border-b border-border bg-black text-white">
-      <div className="mx-auto flex max-w-[1800px] items-center justify-between gap-4 px-5 py-3">
+    <header className="border-b border-white/10 bg-gradient-to-r from-[#0a1529] to-[#111d33] text-white">
+      <div className="flex min-h-16 items-center justify-between gap-4 px-5 py-2.5">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={() => { window.location.href = "/"; }}
-            className="min-w-0 text-left"
+            className="flex min-w-0 items-center gap-3 text-left"
             title={access && access.accounts.length > 1
               ? "Every partner you can open" : "MOJO Partners"}
           >
-            <p className="truncate text-sm font-semibold">
-              {access?.platform ?? "MOJO Partners"}
-            </p>
-            {slug && access?.account && (
-              <p className="truncate text-xs text-white/60">{access.account.line}</p>
-            )}
+            <img src="/logos/mojo-droplet.webp" alt="" className="h-7 w-7 shrink-0" />
+            <span className="min-w-0">
+              <span className="block truncate font-[family-name:var(--font-display)] text-sm font-bold uppercase tracking-wide text-[#29f558]">
+                {access?.platform ?? "MOJO Partners"}
+              </span>
+              {slug && access?.account && (
+                <span className="block truncate text-xs text-slate-300">{access.account.line}</span>
+              )}
+            </span>
           </button>
           {/* Only for somebody who holds more than one. One partner
               and a switcher offering it is a control that does
@@ -461,7 +464,7 @@ export function DutchMillerApp({
         </div>
       )}
 
-      <div className="mx-auto flex max-w-[1600px] gap-6 px-5 py-6">
+      <div className="flex gap-6 px-5 py-6">
         <nav aria-label="Navigation" className="hidden w-56 shrink-0 space-y-0.5 md:block">
           {rail.map((p) => (
             <RailButton key={p.key} item={p} route={route} onGo={go} />
@@ -633,16 +636,16 @@ function PlatformShell({
         </div>
       )}
 
-      <div className="mx-auto flex max-w-[1600px] gap-6 px-5 py-6">
+      <div className="flex gap-6 px-5 py-6">
         <nav aria-label="Platform" className="hidden w-56 shrink-0 space-y-0.5 md:block">
           {sections.map((p) => (
             <button
               key={p.key}
               type="button"
               onClick={() => go(p.key)}
-              className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm
+              className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm
                           transition-colors ${here === p.key
-                ? "bg-muted font-semibold"
+                ? "bg-[#29f558]/15 font-semibold text-emerald-700"
                 : "text-muted-foreground hover:bg-muted/60"}`}
             >
               {p.icon}
@@ -721,9 +724,9 @@ function RailButton({
           if (route === item.route && expandable) setOpen((v) => !v);
           else { setOpen(true); onGo(item.route); }
         }}
-        className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm transition-colors ${
+        className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors ${
           route === item.route || (item.group && here)
-            ? "bg-muted font-semibold"
+            ? "bg-[#29f558]/15 font-semibold text-emerald-700"
             : "text-muted-foreground hover:bg-muted/60"
         }`}
       >
@@ -744,7 +747,7 @@ function RailButton({
               onClick={() => onGo(c.route)}
               className={`block w-full rounded-md px-2.5 py-1.5 text-left text-sm transition-colors ${
                 route === c.route
-                  ? "bg-muted/70 font-semibold"
+                  ? "bg-[#29f558]/15 font-semibold text-emerald-700"
                   : "text-muted-foreground hover:bg-muted/50"
               }`}
             >

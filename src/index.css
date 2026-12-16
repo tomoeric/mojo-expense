@@ -25,12 +25,20 @@
  * the same system: neutral surfaces, emerald as the single accent.
  */
 @theme {
-  --color-background: oklch(1 0 0);
-  --color-foreground: oklch(0.21 0.02 260);
-  --color-muted: oklch(0.96 0.005 260);
-  --color-muted-foreground: oklch(0.55 0.02 260);
-  --color-border: oklch(0.91 0.01 260);
-  --color-card: oklch(1 0 0);
+  /* MOJO Mission Control's palette, read off its live tokens: page
+     #F5F7FA, ink #0F1729, border #E1E7EF, accent green #29F558, header
+     navy #0A1529 to #111D33. */
+  --color-background: #f5f7fa;
+  --color-foreground: #0f1729;
+  --color-muted: #f1f5f9;
+  --color-muted-foreground: #64748b;
+  --color-border: #e1e7ef;
+  --color-card: #ffffff;
+  --color-primary: #29f558;
+  --color-navy: #0a1529;
+  --color-navy-2: #111d33;
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: Outfit, Inter, ui-sans-serif, system-ui, sans-serif;
 }
 
 @layer base {
@@ -40,8 +48,12 @@
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
-    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
   }
   /* Tabular figures everywhere money is shown, so columns line up. */
   .tnum {
@@ -98,3 +110,22 @@
   vertical-align: top;
 }
 .prose-emburse th { background: var(--color-muted); font-weight: 600; }
+
+
+/*
+ * Mission Control look, applied app-wide without touching every page.
+ *
+ * Cards are 20px with a hairline border, like Mission Control's. The
+ * primary button used to be solid ink (`bg-foreground text-background`,
+ * 33 places); Mission Control's is green with navy text. These sit
+ * OUTSIDE any @layer on purpose: unlayered rules beat Tailwind's
+ * utilities, so the one definition here wins without rewriting the
+ * class list on every page. Revert by deleting this block.
+ */
+.bg-foreground {
+  background-color: var(--color-primary);
+  color: var(--color-navy);
+}
+.bg-foreground:hover:not(:disabled) { filter: brightness(0.95); }
+.rounded-xl.border.bg-card,
+.rounded-lg.border.bg-card { border-radius: 1.25rem; }

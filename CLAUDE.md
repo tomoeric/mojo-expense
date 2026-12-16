@@ -191,6 +191,27 @@ deployment.
 - `scripts/test-signin-ui.ts` (needs a build) checks all of the above in a
   browser at desktop and phone widths, including that the email link switches.
 
+## The whole app wears Mission Control's palette
+
+- **Tokens live in `src/index.css`** and are read off Mission Control's live
+  stylesheet: page `#F5F7FA`, ink `#0F1729`, border `#E1E7EF`, accent green
+  `#29F558`, header navy `#0A1529` to `#111D33`, Inter body, Outfit headings.
+- **The header (`dutch-miller.tsx`) is the navy gradient** with the droplet and
+  a green wordmark; the user avatar is green. The shell is full width, no
+  `max-w` on the page wrapper. Active rail items are a green tint, not grey.
+- **The primary button is green, by ONE unlayered rule**: `.bg-foreground` in
+  `index.css` (33 call sites still say `bg-foreground text-background`). It is
+  unlayered on purpose so it beats Tailwind's utilities; do not rewrite the
+  call sites, and do not move the rule into `@layer`.
+- Not changed: the 20px card radius is applied to `rounded-lg/xl border bg-card`
+  only; anything else keeps its own radius.
+- `scripts/test-lanes-ui.ts` and `scripts/test-accounts-ui.ts` are named in the
+  Emburse checklist above but are not in the repository, so they could not be
+  run for this change.
+- The RFID Instructions page shows no photo while placement is Outside, because
+  only the inside photo exists (see the sticker placement section). That is the
+  designed behaviour, not a regression.
+
 ## Two apps on one deployment
 
 - **Emburse and Dutch Miller share this VM, this sign-in and this origin, and
