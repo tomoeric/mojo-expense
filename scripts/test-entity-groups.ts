@@ -10,7 +10,7 @@
  */
 import {
   DUTCH_MILLER, accountsFor, assignedAccounts, childrenOf, createAccount,
-  forgetAccountAccess, getAccount, setAssignedAccounts,
+  forgetAccountAccess, getAccount, setAccountParent, setAssignedAccounts,
 } from "../server/dutch-miller/accounts.js";
 import {
   getAccountState, getPlacement, resetAccountState, resetPlacement,
@@ -150,6 +150,41 @@ try {
     ["entity", "default"].includes((await getPlacement(DUTCH_MILLER)).source));
   check("another top-level partner is unaffected by Dutch Miller's value",
     (await getPlacement(other.account.id)).source === "default");
+
+  console.log("\n9. An existing partner can be moved into a group, and out again");
+  const grp = await createAccount({ name: "Group Test Parent" }, BY);
+  const solo = await createAccount({ name: "Group Test Solo" }, BY);
+  if (!grp.ok || !solo.ok) throw new Error("could not create the move fixtures");
+  ids.push(grp.account.id, solo.account.id);
+  const MOVER = "moves-in@dutchmiller.example";
+  people.push(MOVER);
+  await setAssignedAccounts(MOVER, [solo.account.id], BY);
+  const GRPWIDE = "group-wide-2@dutchmiller.example";
+  people.push(GRPWIDE);
+  await setAssignedAccounts(GRPWIDE, [grp.account.id], BY);
+  check("a group-wide person cannot see the standalone partner yet",
+    !names(await find({ email: GRPWIDE })).includes(solo.account.id));
+  const moved = await setAccountParent(solo.account.id, grp.account.id, BY);
+  check("the move is accepted", !("problem" in moved) && moved.parentId === grp.account.id);
+  check("its id and path did not change",
+    !("problem" in moved) && moved.id === solo.account.id && moved.slug === solo.account.slug);
+  check("the person assigned to it still holds it",
+    names(await find({ email: MOVER })).includes(solo.account.id));
+  check("the group-wide person now covers it",
+    names(await find({ email: GRPWIDE })).includes(solo.account.id));
+  check("the group lists it", names(await childrenOf(grp.account.id)).includes(solo.account.id));
+  check("a group cannot become an entity while it has entities",
+    "problem" in (await setAccountParent(grp.account.id, DUTCH_MILLER, BY)));
+  check("an entity cannot be chosen as a group",
+    "problem" in (await setAccountParent(grp.account.id, solo.account.id, BY)));
+  check("a partner cannot be its own group",
+    "problem" in (await setAccountParent(grp.account.id, grp.account.id, BY)));
+  check("a group that does not exist is refused",
+    "problem" in (await setAccountParent(solo.account.id, "acct_nope", BY)));
+  const out = await setAccountParent(solo.account.id, null, BY);
+  check("moving it out returns it to top level", !("problem" in out) && out.parentId === null);
+  check("the group-wide person stops covering it",
+    !names(await find({ email: GRPWIDE })).includes(solo.account.id));
 } finally {
   for (const p of people) {
     await forgetAccountAccess(p).catch(() => undefined);

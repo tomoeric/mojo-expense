@@ -148,6 +148,7 @@ export function DmPartnersPage() {
       {manage && (
         <ManageAccount
           account={manage}
+          all={list}
           onClose={() => {
             setManage(null);
             void qc.invalidateQueries({ queryKey: ["dm-accounts"] });
@@ -362,9 +363,10 @@ function AddAccount({
  * that one pauses the emailed-link door and leaves MOJO working.
  */
 function ManageAccount({
-  account, onClose,
+  account, all, onClose,
 }: {
   account: PartnerAccount;
+  all: PartnerAccount[];
   onClose: () => void;
 }) {
   const qc = useQueryClient();
@@ -372,7 +374,12 @@ function ManageAccount({
   const [affiliation, setAffiliation] = useState(account.affiliation);
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
+  const [groupId, setGroupId] = useState(account.parentId ?? "");
   const live = account.status === "active";
+  // Only top-level partners can be a group, and a partner that already
+  // has entities cannot itself become one.
+  const hasEntities = all.some((a) => a.parentId === account.id);
+  const groupChoices = all.filter((a) => !a.parentId && a.id !== account.id);
 
   const post = async (url: string, body: unknown) => {
     const res = await fetch(url, {
@@ -387,6 +394,13 @@ function ManageAccount({
 
   const rename = useMutation({
     mutationFn: () => post(`/api/dutch-miller/accounts/${account.id}`, { name, affiliation }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["dm-accounts"] }); onClose(); },
+    onError: (e) => setError((e as Error).message),
+  });
+
+  const move = useMutation({
+    mutationFn: () => post(`/api/dutch-miller/accounts/${account.id}/parent`,
+      { parentId: groupId || null }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["dm-accounts"] }); onClose(); },
     onError: (e) => setError((e as Error).message),
   });
@@ -439,6 +453,42 @@ function ManageAccount({
         <p className="text-xs text-muted-foreground">
           The path and the account's identifier never change. Renaming moves no records.
         </p>
+
+        <div className="rounded-lg border border-border p-3">
+          <p className="text-sm font-semibold">Group</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {hasEntities
+              ? "This partner is a group: it has entities of its own, so it cannot be an entity."
+              : "Make this partner an entity of a group. Nothing it owns moves: members, tags, "
+                + "vendors, layout, settings and the people assigned to it all stay. People "
+                + "assigned to the group can then open it too, and settings it has not set "
+                + "itself start following the group's."}
+          </p>
+          {!hasEntities && (
+            <div className="mt-2 flex gap-2">
+              <select
+                value={groupId}
+                onChange={(e) => setGroupId(e.target.value)}
+                className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-sm"
+              >
+                <option value="">No group (top level)</option>
+                {groupChoices.map((g) => (
+                  <option key={g.id} value={g.id}>{g.name}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={move.isPending || groupId === (account.parentId ?? "")}
+                onClick={() => { setError(""); move.mutate(); }}
+                className="rounded-md bg-foreground px-3 py-1.5 text-sm font-semibold
+                           text-background disabled:opacity-50"
+              >
+                {move.isPending && <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />}
+                Move
+              </button>
+            </div>
+          )}
+        </div>
 
         <div className="rounded-lg border border-border p-3">
           <p className="flex items-center gap-1.5 text-sm font-semibold">
