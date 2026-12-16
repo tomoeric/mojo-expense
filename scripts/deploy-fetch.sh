@@ -21,6 +21,10 @@ m = re.match(r"(-----BEGIN [A-Z ]+-----)\s*(.*?)\s*(-----END [A-Z ]+-----)$", k,
 if m:
     body = re.sub(r"\s+", "", m.group(2))
     k = m.group(1) + "\n" + "\n".join(body[i:i+70] for i in range(0, len(body), 70)) + "\n" + m.group(3)
+elif "-----" not in k:
+    # Only the base64 body was pasted (no BEGIN/END lines): wrap it.
+    body = re.sub(r"\s+", "", k)
+    k = "-----BEGIN OPENSSH PRIVATE KEY-----\n" + "\n".join(body[i:i+70] for i in range(0, len(body), 70)) + "\n-----END OPENSSH PRIVATE KEY-----"
 open(sys.argv[1], "w").write(k + "\n")
 PY
 export GIT_SSH_COMMAND="ssh -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new"
