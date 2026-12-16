@@ -34,6 +34,8 @@ export const THRESHOLDS = {
   deniedPerActor: 10,
   /** Member exports by one person in the window. */
   exportsPerActor: 5,
+  /** Separate windows in which one origin tripped the sign-in rate limit. */
+  rateLimitHits: 2,
   /** Hours the rules look back over. */
   windowHours: 24,
 } as const;
@@ -229,6 +231,37 @@ export async function concerns(): Promise<Concern[]> {
       eventIds: r.ids.slice(0, 100).map(String),
       caveat: "Usually somebody rebuilding a spreadsheet. Worth asking about when "
         + "it is not their normal job.",
+    });
+  }
+
+  /*
+   * 6. One origin hitting the sign-in rate limit more than once.
+   *
+   * The limiter records one event per origin per ten-minute window, so
+   * two means it came back after being told to wait. A single hit is a
+   * busy morning at one dealership; coming back is a script.
+   */
+  const limited = await db().query<Grouped>(
+    `SELECT ip AS k, count(*) AS n, min(at) AS first, max(at) AS last,
+            array_agg(id ORDER BY at DESC) AS ids
+       FROM dm_audit
+      WHERE action = 'ratelimit.ip' AND ip <> '' AND ${WINDOW}
+      GROUP BY ip HAVING count(*) >= ${THRESHOLDS.rateLimitHits}
+      ORDER BY count(*) DESC LIMIT 25`);
+  for (const r of limited.rows) {
+    out.push({
+      key: `ratelimit:${r.k}`,
+      title: `${r.k} hit the sign-in rate limit ${r.n} times`,
+      severity: "medium",
+      rule: `${THRESHOLDS.rateLimitHits} or more rate-limit trips from one origin `
+        + `in ${THRESHOLDS.windowHours} hours`,
+      observed: `${r.n} separate windows`,
+      count: Number(r.n),
+      first: r.first.toISOString(),
+      last: r.last.toISOString(),
+      eventIds: r.ids.slice(0, 100).map(String),
+      caveat: "A shared office address can trip this on a bad morning. Whether it "
+        + "kept going after being told to wait is what separates a script from a crowd.",
     });
   }
 
