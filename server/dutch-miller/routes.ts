@@ -80,6 +80,7 @@ import {
   accountLine, accountsFor, getAccount, assignedAccounts, createAccount, forgetAccountAccess,
   holdersOf, listAccounts, renameAccount, setAccountStatus,
   setAssignedAccounts, slugFrom, slugProblem,
+  setAccountParent,
 } from "./accounts.js";
 
 /**
@@ -2627,6 +2628,22 @@ dutchMillerRouter.post("/accounts/:id", requireSuperTo("change a partner account
     await audit({
       action: "partner.updated", ...who(req), accountId: out.id, subject: out.slug,
       detail: `partner account renamed — ${accountLine(out)}`,
+    });
+    res.json({ account: out });
+  });
+
+/** Move an existing partner into a group, or back to the top level. */
+dutchMillerRouter.post("/accounts/:id/parent", requireSuperTo("change a partner account"),
+  async (req: Request, res: Response) => {
+    const b = (req.body ?? {}) as { parentId?: unknown };
+    const out = await setAccountParent(
+      String(req.params.id ?? ""), b.parentId ? String(b.parentId) : null, actor(req));
+    if ("problem" in out) { res.status(400).json({ error: out.problem }); return; }
+    await audit({
+      action: "partner.updated", ...who(req), accountId: out.id, subject: out.slug,
+      detail: out.parentId
+        ? `partner moved into group ${out.parentId} — ${accountLine(out)}`
+        : `partner moved out of its group — ${accountLine(out)}`,
     });
     res.json({ account: out });
   });

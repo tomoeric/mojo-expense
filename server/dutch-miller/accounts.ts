@@ -535,6 +535,45 @@ export async function renameAccount(
 }
 
 /**
+ * Move an EXISTING partner into a group, or back out to the top level.
+ *
+ * Nothing the partner owns moves: its id, slug, members, tags, vendors,
+ * layout, settings and history all stay on it, and every person already
+ * assigned to it keeps their access. What changes is that a grant on the
+ * GROUP now reaches it (read at query time in accountsFor), and that
+ * settings it has not set itself start following the group's.
+ *
+ * Refused where it would break the one-level rule: a partner that has
+ * entities of its own cannot become an entity, the target must itself be
+ * top level, and a partner cannot be its own group.
+ */
+export async function setAccountParent(
+  id: string, parentId: string | null, by: string,
+): Promise<Account | { problem: string }> {
+  await ensure();
+  const current = await getAccount(id);
+  if (!current) return { problem: "That account no longer exists." };
+  let target: string | null = null;
+  if (parentId) {
+    if (parentId === id) return { problem: "A partner cannot be its own group." };
+    const parent = await getAccount(parentId);
+    if (!parent) return { problem: "That group no longer exists." };
+    if (parent.parentId) {
+      return { problem: "That is an entity, not a group. Choose a top-level partner as the group." };
+    }
+    if ((await childrenOf(id)).length > 0) {
+      return { problem: `${current.name} has entities of its own, so it cannot become an entity. Move them out first.` };
+    }
+    target = parent.id;
+  }
+  const { rows } = await db().query<Db>(
+    `UPDATE dm_accounts SET parent_id = $2 WHERE id = $1 RETURNING ${COLS}`,
+    [id, target]);
+  void by;
+  return rows[0] ? shape(rows[0]) : { problem: "That account no longer exists." };
+}
+
+/**
  * Switch an account off, or back on.
  *
  * Deactivation KEEPS everything. Records, tags, invitations, roles and

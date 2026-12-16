@@ -729,6 +729,16 @@ first group, with three separate legal entities beneath it.
 - **Who may create or change them**: creating an entity is the account
   administrator's alone, like creating any partner. Widening somebody to a group
   is a scope grant and stays with them too.
+- **An EXISTING partner is moved into a group with `setAccountParent`**
+  (`POST /accounts/:id/parent`, account administrator only, "Group" box in
+  the partner's Manage dialog). It changes `parent_id` and nothing else: the
+  id, slug, records, layout, settings and the people assigned to it all stay,
+  so a saved link and a held assignment keep working. Refused when the target
+  is itself an entity, when the partner has entities of its own, or when it is
+  its own group. The way to turn Dutch Miller into an entity: create a new
+  top-level partner as the group, then move `acct_dutchmiller` under it and
+  rename it. Its own setting rows stay on it, so nothing it set is lost; the
+  group starts with none, so it follows the platform default until set.
 - `scripts/test-entity-groups.ts`. Not covered by it: the HTTP routes for
   create-with-parent and the reset buttons, and a browser pass over the new
   partner list and assignment form.
