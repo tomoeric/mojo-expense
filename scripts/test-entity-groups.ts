@@ -11,6 +11,7 @@
 import {
   DUTCH_MILLER, accountsFor, assignedAccounts, childrenOf, createAccount,
   forgetAccountAccess, getAccount, setAccountParent, setAssignedAccounts,
+  aliasTarget, changeAccountSlug, getAccountBySlug, setAccountStatus,
 } from "../server/dutch-miller/accounts.js";
 import {
   getAccountState, getPlacement, resetAccountState, resetPlacement,
@@ -185,7 +186,50 @@ try {
   check("moving it out returns it to top level", !("problem" in out) && out.parentId === null);
   check("the group-wide person stops covering it",
     !names(await find({ email: GRPWIDE })).includes(solo.account.id));
+
+  console.log("10. A group cannot be switched off while an entity works");
+  const g2 = await createAccount({ name: "Group Test Parent", slug: "group-test-parent" }, BY);
+  if (!g2.ok) throw new Error("no group");
+  const e1 = await createAccount({ name: "Group Test E1", parentId: g2.account.id }, BY);
+  const e2 = await createAccount({ name: "Group Test E2", parentId: g2.account.id }, BY);
+  if (!e1.ok || !e2.ok) throw new Error("no entities");
+  ids.push(g2.account.id, e1.account.id, e2.account.id);
+  const stop1 = await setAccountStatus(g2.account.id, "inactive", BY, "testing the block");
+  check("refused while entities are active", "problem" in stop1 && /entities first/i.test(stop1.problem));
+  check("…and it names them", "problem" in stop1 && /E1/.test(stop1.problem) && /E2/.test(stop1.problem));
+  check("…and the group is still active", (await getAccount(g2.account.id))?.status === "active");
+  await setAccountStatus(e1.account.id, "inactive", BY, "closing E1 first");
+  const stop2 = await setAccountStatus(g2.account.id, "inactive", BY, "testing the block");
+  check("still refused while one is active", "problem" in stop2 && /E2/.test(stop2.problem) && !/E1/.test(stop2.problem));
+  await setAccountStatus(e2.account.id, "inactive", BY, "closing E2 as well");
+  const stop3 = await setAccountStatus(g2.account.id, "inactive", BY, "all entities are off");
+  check("allowed once every entity is off", !("problem" in stop3) && stop3.status === "inactive");
+  check("an entity can still be reactivated afterwards",
+    !("problem" in await setAccountStatus(e1.account.id, "active", BY, "")));
+
+  console.log("11. Changing a path keeps the old one working");
+  const old = e2.account.slug;
+  const moved2 = await changeAccountSlug(e2.account.id, "group-test-e2-new", BY);
+  check("the path changes", !("problem" in moved2) && moved2.slug === "group-test-e2-new");
+  check("its id is unchanged", !("problem" in moved2) && moved2.id === e2.account.id);
+  check("the new path finds it", (await getAccountBySlug("group-test-e2-new"))?.id === e2.account.id);
+  check("the old path still finds it", (await getAccountBySlug(old))?.id === e2.account.id);
+  check("the old path is held as an alias, not a current path",
+    (await aliasTarget(old))?.id === e2.account.id && (await aliasTarget("group-test-e2-new")) === null);
+  const grab = await createAccount({ name: "Grabber", slug: old }, BY);
+  check("nobody can create an account on a retired path", !grab.ok && /kept for its old links/.test(grab.problem));
+  const steal = await changeAccountSlug(e1.account.id, old, BY);
+  check("nor move another account onto it", "problem" in steal && /another partner/.test(steal.problem));
+  check("a reserved path is refused", "problem" in await changeAccountSlug(e2.account.id, "admin", BY));
+  check("a path held by another current account is refused",
+    "problem" in await changeAccountSlug(e2.account.id, e1.account.slug, BY));
+  check("the same path is refused", "problem" in await changeAccountSlug(e2.account.id, "group-test-e2-new", BY));
+  const back = await changeAccountSlug(e2.account.id, old, BY);
+  check("it can return to its own retired path", !("problem" in back) && back.slug === old);
+  check("…which releases that alias and holds the other",
+    (await aliasTarget(old)) === null && (await aliasTarget("group-test-e2-new"))?.id === e2.account.id);
 } finally {
+  await db().query("DELETE FROM dm_account_aliases WHERE account_id = ANY($1)", [ids]).catch(() => undefined);
   for (const p of people) {
     await forgetAccountAccess(p).catch(() => undefined);
   }

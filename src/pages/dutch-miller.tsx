@@ -278,9 +278,21 @@ export function DutchMillerApp({
    * dealership, not on a list with one row. An account administrator
    * is the exception — the list IS their page.
    */
-  const only = !slug && access && !access.isAccountAdmin && access.accounts.length === 1
-    ? access.accounts[0]!.slug
+  // A group is only the parent of its entities; the places to work are the rest.
+  const groupIds = new Set((access?.accounts ?? []).map((a) => a.parentId).filter(Boolean));
+  const workplaces = (access?.accounts ?? []).filter((a) => !groupIds.has(a.id));
+  const only = !slug && access && !access.isAccountAdmin && workplaces.length === 1
+    ? workplaces[0]!.slug
     : "";
+  /*
+   * A retired path. The server resolves it to the same account, so the
+   * page works, but the address bar should say where the account lives
+   * now. Carries the hash, so an emailed review link lands on its page.
+   */
+  const current = access?.account?.slug ?? "";
+  useEffect(() => {
+    if (slug && current && slug !== current) openAccount(current, window.location.hash);
+  }, [slug, current]);
   /*
    * A link from before partner accounts existed.
    *
@@ -398,7 +410,7 @@ export function DutchMillerApp({
           {/* Only for somebody who holds more than one. One partner
               and a switcher offering it is a control that does
               nothing but take up the space beside their own name. */}
-          {access && access.accounts.length > 1 && (
+          {access && workplaces.length > 1 && (
             <select
               value={slug}
               onChange={(e) => openAccount(e.target.value)}
@@ -411,7 +423,7 @@ export function DutchMillerApp({
                   labelled. Somebody attached to it should be able to
                   find out why it went dark, which is what opening it
                   now tells them. */}
-              {access.accounts.map((a) => (
+              {workplaces.map((a) => (
                 <option key={a.id} value={a.slug} className="text-black">
                   {a.groupName ? `${a.groupName} · ${a.name}` : a.name}
                   {a.status === "inactive" ? " (deactivated)" : ""}

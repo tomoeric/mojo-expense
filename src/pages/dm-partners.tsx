@@ -121,7 +121,8 @@ export function DmPartnersPage() {
               rather than vanishing. */}
           {live.filter((a) => !a.parentId || !live.some((g) => g.id === a.parentId)).map((a) => (
             <div key={a.id} className="space-y-2">
-              <AccountRow account={a} admin={admin} onManage={() => setManage(a)} />
+              <AccountRow account={a} admin={admin} onManage={() => setManage(a)}
+                entities={list.filter((e) => e.parentId === a.id).length} />
               {live.filter((e) => e.parentId === a.id).map((e) => (
                 <div key={e.id} className="ml-6">
                   <AccountRow account={e} admin={admin} onManage={() => setManage(e)} />
@@ -160,13 +161,16 @@ export function DmPartnersPage() {
 }
 
 function AccountRow({
-  account, admin, onManage,
+  account, admin, onManage, entities = 0,
 }: {
   account: PartnerAccount;
   admin: boolean;
   onManage: () => void;
+  /** More than zero makes this a GROUP: a parent that holds entities. */
+  entities?: number;
 }) {
   const live = account.status === "active";
+  const isGroup = entities > 0;
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border
                     bg-card px-4 py-3">
@@ -176,7 +180,8 @@ function AccountRow({
         <p className="truncate text-xs text-muted-foreground">
           {account.affiliation ? `${account.affiliation} · ` : ""}
           /{account.slug}
-          {account.counts && (
+          {isGroup && ` · Group of ${entities} entit${entities === 1 ? "y" : "ies"}`}
+          {!isGroup && account.counts && (
             <>
               {" · "}
               {account.counts.members} member{account.counts.members === 1 ? "" : "s"}
@@ -199,7 +204,7 @@ function AccountRow({
         : "border-amber-200 bg-amber-50 text-amber-700"}`}>
         {live ? "active" : "deactivated"}
       </span>
-      {live && (
+      {live && !isGroup && (
         <button
           type="button"
           onClick={() => openAccount(account.slug)}
@@ -379,6 +384,8 @@ function ManageAccount({
   // Only top-level partners can be a group, and a partner that already
   // has entities cannot itself become one.
   const hasEntities = all.some((a) => a.parentId === account.id);
+  const liveEntities = all.filter((a) => a.parentId === account.id && a.status === "active");
+  const [path, setPath] = useState(account.slug);
   const groupChoices = all.filter((a) => !a.parentId && a.id !== account.id);
 
   const post = async (url: string, body: unknown) => {
@@ -401,6 +408,12 @@ function ManageAccount({
   const move = useMutation({
     mutationFn: () => post(`/api/dutch-miller/accounts/${account.id}/parent`,
       { parentId: groupId || null }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ["dm-accounts"] }); onClose(); },
+    onError: (e) => setError((e as Error).message),
+  });
+
+  const repath = useMutation({
+    mutationFn: () => post(`/api/dutch-miller/accounts/${account.id}/slug`, { slug: path }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["dm-accounts"] }); onClose(); },
     onError: (e) => setError((e as Error).message),
   });
@@ -451,8 +464,35 @@ function ManageAccount({
         {/* The one thing somebody will try to change and must not be
             able to: every record, link and permission hangs off it. */}
         <p className="text-xs text-muted-foreground">
-          The path and the account's identifier never change. Renaming moves no records.
+          The account's identifier never changes, so renaming moves no records.
         </p>
+
+        <div className="rounded-lg border border-border p-3">
+          <p className="text-sm font-semibold">Path</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Where this partner's portal lives. Links already sent keep working: the
+            old path stays and forwards to the new one.
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <span className="text-sm text-muted-foreground">/</span>
+            <input
+              value={path}
+              onChange={(e) => setPath(e.target.value.toLowerCase())}
+              aria-label="Path"
+              className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-sm"
+            />
+            <button
+              type="button"
+              disabled={repath.isPending || path.trim() === account.slug || path.trim().length < 2}
+              onClick={() => { setError(""); repath.mutate(); }}
+              className="rounded-md bg-foreground px-3 py-1.5 text-sm font-semibold
+                         text-background disabled:opacity-50"
+            >
+              {repath.isPending && <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />}
+              Change path
+            </button>
+          </div>
+        </div>
 
         <div className="rounded-lg border border-border p-3">
           <p className="text-sm font-semibold">Group</p>
@@ -505,6 +545,12 @@ function ManageAccount({
                 + `${account.deactivatedBy ? ` by ${account.deactivatedBy}` : ""}`
                 + `${account.deactivateReason ? ` — ${account.deactivateReason}` : ""}`}
           </p>
+          {live && liveEntities.length > 0 && (
+            <p className="mt-2 text-xs font-semibold text-amber-700 dark:text-amber-400">
+              This is a group. Deactivate its entities first:{" "}
+              {liveEntities.map((e) => e.name).join(", ")}.
+            </p>
+          )}
           {live && (
             <input
               value={reason}
@@ -515,7 +561,7 @@ function ManageAccount({
           )}
           <button
             type="button"
-            disabled={flip.isPending || (live && reason.trim().length < 5)}
+            disabled={flip.isPending || (live && (reason.trim().length < 5 || liveEntities.length > 0))}
             onClick={() => { setError(""); flip.mutate(); }}
             className={`mt-2 inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm
                         font-semibold disabled:opacity-50 ${

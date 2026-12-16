@@ -80,7 +80,7 @@ import {
   accountLine, accountsFor, getAccount, assignedAccounts, createAccount, forgetAccountAccess,
   holdersOf, listAccounts, renameAccount, setAccountStatus,
   setAssignedAccounts, slugFrom, slugProblem,
-  setAccountParent,
+  setAccountParent, changeAccountSlug, aliasTarget, childrenOf,
 } from "./accounts.js";
 
 /**
@@ -148,7 +148,15 @@ dutchMillerRouter.use(async (req: Request, res: Response, next: NextFunction) =>
   ).trim().toLowerCase();
 
   if (asked) {
-    const want = scope.find((a) => a.slug === asked || a.id === asked);
+    let want = scope.find((a) => a.slug === asked || a.id === asked);
+    if (!want) {
+      // A retired path still opens the account it belonged to, so an
+      // emailed link survives a change of path. Resolved to the id and
+      // then looked up in THIS person's scope, so an alias is no way to
+      // reach an account they do not hold.
+      const old = await aliasTarget(asked).catch(() => null);
+      if (old) want = scope.find((a) => a.id === old.id);
+    }
     if (!want) {
       // Not "no such account" and not "not yours" — the same answer for
       // both. Which accounts exist is not this person's business, and an
@@ -190,6 +198,25 @@ dutchMillerRouter.use(async (req: Request, res: Response, next: NextFunction) =>
       accountOff: true,
     });
     return;
+  }
+
+  /*
+   * A group is only the parent of its entities. It has no members, tags
+   * or vendors of its own and nobody works in it, so a request that names
+   * one is refused here rather than hidden in the interface. Every
+   * route below is scoped by this middleware, so none can be added that
+   * reads or writes a group's data by forgetting to check.
+   */
+  if (req.account) {
+    const entities = await childrenOf(req.account.id).catch(() => [] as Account[]);
+    if (entities.length > 0) {
+      res.status(403).json({
+        error: `${req.account.name} is a group, not a workplace. Open one of its entities`
+          + ` (${entities.map((e) => e.name).join(", ")}).`,
+        isGroup: true,
+      });
+      return;
+    }
   }
 
   void access;
@@ -2628,6 +2655,25 @@ dutchMillerRouter.post("/accounts/:id", requireSuperTo("change a partner account
     await audit({
       action: "partner.updated", ...who(req), accountId: out.id, subject: out.slug,
       detail: `partner account renamed — ${accountLine(out)}`,
+    });
+    res.json({ account: out });
+  });
+
+/**
+ * Change a partner's path. The old path is kept and keeps working, so
+ * emailed links and bookmarks do not break. Account administrator only,
+ * like every other change to a partner.
+ */
+dutchMillerRouter.post("/accounts/:id/slug", requireSuperTo("change a partner account"),
+  async (req: Request, res: Response) => {
+    const b = (req.body ?? {}) as { slug?: unknown };
+    const before = await getAccount(String(req.params.id ?? ""));
+    const out = await changeAccountSlug(
+      String(req.params.id ?? ""), String(b.slug ?? ""), actor(req));
+    if ("problem" in out) { res.status(400).json({ error: out.problem }); return; }
+    await audit({
+      action: "partner.updated", ...who(req), accountId: out.id, subject: out.slug,
+      detail: `partner path changed from /${before?.slug ?? "?"} to /${out.slug}; the old path still opens it`,
     });
     res.json({ account: out });
   });
