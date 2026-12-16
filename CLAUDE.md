@@ -49,6 +49,25 @@ Neither block is optional; a reply that ends without both is incomplete. If a
 step beyond restart is needed (re-run the import, change a secret), say so after
 the blocks.
 
+## Deploy fetch over a read-only SSH deploy key (no GitHub credential prompt)
+
+- **`scripts/deploy-fetch.sh` is the normal first line of the deploy block.** It
+  fetches `origin/main` over SSH with a read-only GitHub deploy key held in the
+  Replit secret `DEPLOY_SSH_PRIVATE_KEY` (name only; never print, store or paste
+  the value), so the Replit Shell does not stop on "Pass GitHub Credentials".
+  Claude cannot click that prompt for the person, and the plain HTTPS fetch fails
+  without it.
+- **It also does the divergent-branch recovery.** It parks workspace commits on a
+  `backup-local-<ts>` branch and uncommitted edits in `git stash`, then
+  `reset --hard origin/main` and prints the short sha. Fetches `main` only.
+- **It fails at once with `DEPLOY FETCH FAILED`** when the secret is missing,
+  empty or rejected, so nothing builds from a stale checkout. Until the key is
+  added to the repo (Settings, Deploy keys, read-only) and the secret is set,
+  use the two blocks at the top of this file unchanged.
+- Deploy block once the secret is set: `bash scripts/deploy-fetch.sh && pnpm
+  install && pnpm run build`, then restart. The key pair is made by the person
+  in the Replit Shell so the private key never passes through Claude.
+
 ## Before any change is called done
 
 Seven steps. Not a style guide — every one of them is here because
