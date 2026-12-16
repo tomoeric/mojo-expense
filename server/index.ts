@@ -11,11 +11,17 @@ import { dealerAuthRouter } from "./dutch-miller/dealer-auth.js";
 import { startReminders } from "./dutch-miller/reminders.js";
 import { viewAsMiddleware } from "./auth/view-as.js";
 import { ensureSchema, isDbConfigured } from "./db.js";
+import { securityHeaders } from "./security-headers.js";
+import { doorLimit } from "./door-limit.js";
+import { startConcernAlerts } from "./dutch-miller/concern-alerts.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 const app = express();
 app.disable("x-powered-by");
+// Browser-side defences. Production only: Vite's dev server needs inline
+// script and a hot-reload socket that this policy would refuse.
+if (env.isProd) app.use(securityHeaders);
 // JSON parsing must not touch the two raw-body uploads: an RFID file and a
 // proof-of-business document are not JSON, and the raw parser downstream
 // needs the body untouched.
@@ -38,7 +44,7 @@ app.use("/api", authRouter);
 // The dealer door, deliberately OUTSIDE every guard below: nobody using
 // it is signed in yet. It does its own rate limiting and refuses anything
 // an administrator has not already invited.
-app.use("/api/dm-auth", dealerAuthRouter);
+app.use("/api/dm-auth", doorLimit, dealerAuthRouter);
 app.use("/api/dutch-miller", requireApp(), dutchMillerRouter);
 
 // Anything left under /api is a genuine 404. Without this it falls through to
@@ -88,6 +94,9 @@ app.listen(env.port, "0.0.0.0", () => {
         // Dutch Miller's own clock: the reminder about signups nobody
         // at MOJO has finished with.
         startReminders();
+        // Emails the administrators when a security concern appears,
+        // because nobody watches the Security page around the clock.
+        startConcernAlerts();
       })
       .catch((err: unknown) => console.error("schema bootstrap failed:", err));
   } else {

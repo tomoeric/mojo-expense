@@ -4279,3 +4279,49 @@ they believe it.
   signed-in person's own login and nobody else's, so Brian testing it tests
   Brian's. It used to sit on the review queue, which is neither where the
   login is set nor a place a reviewer wants an admin-shaped panel.
+
+## Hardening the outside door: headers, a per-origin limit, emailed concerns
+
+Dealer staff reach this app from the open internet, so three things sit in
+front of the sign-in beyond the per-address lockout.
+
+- **`server/security-headers.ts`, production only.** CSP (scripts from this
+  origin only, never inline; styles allow Google Fonts; `frame-ancestors
+  'self'`; `object-src 'none'`), nosniff, SAMEORIGIN, a strict referrer
+  policy, a Permissions-Policy denying camera, microphone, geolocation,
+  payment and usb, and HSTS at 180 days with NO `includeSubDomains` and NO
+  `preload` (both are hard to undo and cover hosts nobody here owns).
+  `Cache-Control: no-store` goes on `/api/dm-auth`, `/api/auth` and
+  `/api/dutch-miller` only, never on receipt images. **A new script, font or
+  image host must be added to the CSP or the page breaks in production only.**
+  The browser suites run with `NODE_ENV=production`, so they see the CSP.
+  When Turnstile is added it needs `https://challenges.cloudflare.com` in
+  script-src and frame-src.
+- **`server/door-limit.ts` limits by origin, in memory.** Per 10 minutes: 40
+  calls of any kind and 10 link requests per origin, and 120 link requests
+  platform-wide. `GET /config` is exempt. The first trip per window writes one
+  `ratelimit.ip` event, not one per refusal. **The origin is the first
+  X-Forwarded-For hop, which a caller can set**, so the per-origin limit stops
+  a script that does not try to hide; the platform-wide cap is what stops one
+  that rotates the header. The counters reset on a restart. Behind Cloudflare
+  the real address is `CF-Connecting-IP`, which this does not read yet.
+- **`ratelimit.ip` is a medium security event, and two of them from one origin
+  raise a concern** (`detect.ts`, `rateLimitHits`). The concern's caveat says a
+  shared office address looks the same.
+- **`server/dutch-miller/concern-alerts.ts` emails concerns** of medium
+  severity and above every 10 minutes, once per concern per 24 hours
+  (`dm_concern_alerts`, claimed by one conditional upsert so overlapping runs
+  send once). Recipients are `SECURITY_ALERT_EMAILS` (comma or semicolon list),
+  else the pinned account administrators. A run that cannot send because mail
+  is not configured does NOT claim the concern, so configuring mail later still
+  alerts. The message says the concern is not a finding and nothing was
+  blocked. Its link to the Security page needs `PUBLIC_ORIGIN`.
+- Tests: `scripts/test-hardening.ts`. The HTTP pass was run by hand against
+  the built server.
+
+**Not done, deliberately:** Cloudflare and Turnstile (the owner is setting up
+the account); the lockout abuse where anyone can lock a vendor's address by
+requesting links for it (link requests count toward the lockout, unchanged);
+Entra sign-in logs and the hosting firewall are still not connected to the
+Security page. `test-vehicles.ts` fails one check ("marked as cache rather than
+catalogue") with or without this change; vPIC is blocked in this container.
