@@ -41,7 +41,7 @@ import {
 import { emitChange, streamChanges } from "../events.js";
 import {
   DAY_NAMES, getAccountState, getPlacement, getReminders, getSignupNotify,
-  isPlacement, parseRecipients, setAccountState, setPlacement, setReminders,
+  isPlacement, parseRecipients, setAccountState, setPlacement, resetAccountState, resetPlacement, setReminders,
   setSignupNotify,
 } from "./settings.js";
 import { runReminders } from "./reminders.js";
@@ -77,7 +77,7 @@ import {
 } from "./blocks.js";
 import {
   DUTCH_MILLER, PLATFORM_NAME, RESERVED_SLUGS, TEMPLATE_VERSION, type Account,
-  accountLine, accountsFor, assignedAccounts, createAccount, forgetAccountAccess,
+  accountLine, accountsFor, getAccount, assignedAccounts, createAccount, forgetAccountAccess,
   holdersOf, listAccounts, renameAccount, setAccountStatus,
   setAssignedAccounts, slugFrom, slugProblem,
 } from "./accounts.js";
@@ -161,7 +161,11 @@ dutchMillerRouter.use(async (req: Request, res: Response, next: NextFunction) =>
     // No account named: the one they hold, or the first of several.
     // An active one in preference to a dormant one, so somebody with
     // a deactivated partner and a live one lands in the live one.
-    req.account = scope.find((a) => a.status === "active") ?? scope[0];
+    // A group is a holder of settings, not somewhere to do the work, so
+    // an entity is preferred over the group that contains it.
+    const groups = new Set(scope.map((a) => a.parentId).filter(Boolean));
+    req.account = scope.find((a) => a.status === "active" && !groups.has(a.id))
+      ?? scope.find((a) => a.status === "active") ?? scope[0];
   }
 
   /*
@@ -334,10 +338,14 @@ dutchMillerRouter.get("/me", async (req: Request, res: Response) => {
         status: req.account.status,
       }
       : null,
-    accounts: (req.accountScope ?? []).map((a) => ({
+    accounts: await Promise.all((req.accountScope ?? []).map(async (a) => ({
       id: a.id, slug: a.slug, name: a.name, affiliation: a.affiliation,
       line: accountLine(a), status: a.status,
-    })),
+      parentId: a.parentId,
+      // The group's name even when the person holds only an entity of it,
+      // so the switcher can say which business an entity belongs to.
+      groupName: a.parentId ? (await getAccount(a.parentId))?.name ?? "" : "",
+    }))),
     /** Creating and deactivating partners. The pinned list, nobody else. */
     isAccountAdmin: isSuperEmail(req.viewingAs?.real.email ?? real?.email ?? ""),
   });
@@ -516,7 +524,7 @@ dutchMillerRouter.get("/users", requireDmAdmin, async (req: Request, res: Respon
     })),
     accounts: accounts.map((a) => ({
       id: a.id, slug: a.slug, name: a.name, affiliation: a.affiliation,
-      line: accountLine(a), status: a.status,
+      line: accountLine(a), status: a.status, parentId: a.parentId,
     })),
     roles,
     allPages: DM_PAGES,
@@ -620,7 +628,7 @@ dutchMillerRouter.get("/people", requireDmAdmin, async (req: Request, res: Respo
     people: [...rows.values()].sort((a, b) => a.name.localeCompare(b.name)),
     accounts: partners.map((a) => ({
       id: a.id, name: a.name, affiliation: a.affiliation,
-      line: accountLine(a), status: a.status,
+      line: accountLine(a), status: a.status, parentId: a.parentId,
     })),
     iAmAccountAdmin: iAmSuper,
     // Only roles that apply in this account: the shared template's
@@ -2539,6 +2547,7 @@ dutchMillerRouter.get("/accounts", async (req: Request, res: Response) => {
     affiliation: a.affiliation,
     line: accountLine(a),
     status: a.status,
+    parentId: a.parentId,
     templateVersion: a.templateVersion,
     createdAt: a.createdAt,
     createdBy: a.createdBy,
@@ -2577,11 +2586,14 @@ dutchMillerRouter.get("/accounts", async (req: Request, res: Response) => {
  */
 dutchMillerRouter.post("/accounts", requireSuperTo("create a partner account"),
   async (req: Request, res: Response) => {
-    const b = (req.body ?? {}) as { name?: unknown; slug?: unknown; affiliation?: unknown };
+    const b = (req.body ?? {}) as {
+      name?: unknown; slug?: unknown; affiliation?: unknown; parentId?: unknown;
+    };
     const out = await createAccount({
       name: String(b.name ?? ""),
       slug: b.slug === undefined ? undefined : String(b.slug),
       affiliation: String(b.affiliation ?? ""),
+      parentId: b.parentId ? String(b.parentId) : undefined,
     }, actor(req));
     if (!out.ok) { res.status(400).json({ error: out.problem }); return; }
     if (out.created) {
@@ -2589,6 +2601,7 @@ dutchMillerRouter.post("/accounts", requireSuperTo("create a partner account"),
         action: "partner.created", ...who(req), accountId: out.account.id,
         subject: out.account.slug,
         detail: `partner account created — ${accountLine(out.account)}`
+          + (out.account.parentId ? ` · entity of ${out.account.parentId}` : "")
           + ` · template v${out.account.templateVersion}`,
       });
     }
@@ -2684,7 +2697,13 @@ dutchMillerRouter.post("/users/:email/accounts",
       res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
       return;
     }
-    const kept = await setAssignedAccounts(target, ids, actor(req));
+    let kept: string[];
+    try {
+      kept = await setAssignedAccounts(target, ids, actor(req));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
     const names = (await listAccounts())
       .filter((a) => kept.includes(a.id)).map((a) => a.name);
     await audit({
@@ -2709,7 +2728,7 @@ dutchMillerRouter.get("/users/:email/accounts", requireDmAdmin,
       pinned: isSuperEmail(target),
       accounts: (await listAccounts()).map((a) => ({
         id: a.id, name: a.name, affiliation: a.affiliation,
-        line: accountLine(a), status: a.status,
+        line: accountLine(a), status: a.status, parentId: a.parentId,
       })),
     });
   });
@@ -2762,6 +2781,21 @@ dutchMillerRouter.post("/account", requireSuperTo("switch partner access"),
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+/** Follow the group's partner-access switch again. Entity-only; a no-op elsewhere. */
+dutchMillerRouter.post("/account/reset", requireSuperTo("switch partner access"),
+  async (req: Request, res: Response) => {
+    const account = accountOf(req, res);
+    if (!account) return;
+    const out = await resetAccountState(account.id);
+    await audit({
+      action: "account.updated", ...who(req),
+      subject: `${account.slug}-partner-access`,
+      detail: `partner access now follows ${out.source === "group" ? "its group" : "the default"}`,
+    });
+    emitChange("signups");
+    res.json(out);
   });
 
 /** May this person sign a vendor off? Granted per role, plus the owner. */
@@ -3327,6 +3361,20 @@ dutchMillerRouter.post("/settings/placement", requireDmAdmin,
     // The instructions page, the signup form's confirmation and the
     // member records' wording all read this. Push it rather than wait
     // for somebody to reload the one they happen to be looking at.
+    emitChange("signups");
+    res.json(out);
+  });
+
+dutchMillerRouter.post("/settings/placement/reset", requireDmAdmin,
+  async (req: Request, res: Response) => {
+    const account = accountOf(req, res);
+    if (!account) return;
+    const out = await resetPlacement(account.id);
+    await audit({
+      action: "notify.changed", ...who(req),
+      detail: `RFID placement now follows ${out.source === "group" ? "its group" : "the default"}`
+        + ` (${out.placement} the glass)`,
+    });
     emitChange("signups");
     res.json(out);
   });

@@ -64,6 +64,8 @@ export type Account = {
   /** The wash it runs under. Blank is normal and must render as nothing. */
   affiliation: string;
   status: AccountStatus;
+  /** The group this entity belongs to, or null for a top-level partner. */
+  parentId: string | null;
   templateVersion: number;
   createdAt: string;
   createdBy: string;
@@ -87,6 +89,19 @@ CREATE TABLE IF NOT EXISTS dm_accounts (
   deactivate_reason text        NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS dm_accounts_slug ON dm_accounts (slug);
+
+/*
+ * An entity group. NULL is a top-level partner, which is every account
+ * that existed before this column, so nothing is migrated. A value is the
+ * id of the group an entity belongs to: Dutch Miller's three legal
+ * entities each carry acct_dutchmiller here.
+ *
+ * ONE LEVEL ONLY, enforced in createAccount. A tree deeper than that would
+ * make "everything under this group" a recursive question in every query
+ * that scopes by account, and nobody has asked for it.
+ */
+ALTER TABLE dm_accounts ADD COLUMN IF NOT EXISTS parent_id text;
+CREATE INDEX IF NOT EXISTS dm_accounts_parent ON dm_accounts (parent_id);
 
 /**
  * Who may open which account.
@@ -176,13 +191,13 @@ export const resetAccountsCache = (): void => { ready = null; };
 
 type Db = {
   id: string; slug: string; name: string; affiliation: string;
-  status: AccountStatus; template_version: number;
+  status: AccountStatus; parent_id: string | null; template_version: number;
   created_at: Date; created_by: string;
   deactivated_at: Date | null; deactivated_by: string | null;
   deactivate_reason: string;
 };
 
-const COLUMNS = ["id", "slug", "name", "affiliation", "status", "template_version",
+const COLUMNS = ["id", "slug", "name", "affiliation", "status", "parent_id", "template_version",
   "created_at", "created_by", "deactivated_at", "deactivated_by",
   "deactivate_reason"] as const;
 
@@ -196,6 +211,7 @@ const shape = (r: Db): Account => ({
   name: r.name,
   affiliation: r.affiliation,
   status: r.status,
+  parentId: r.parent_id ?? null,
   templateVersion: r.template_version,
   createdAt: r.created_at.toISOString(),
   createdBy: r.created_by,
@@ -316,13 +332,29 @@ export async function accountsFor(opts: {
 }): Promise<Account[]> {
   await ensure();
   if (opts.isAccountAdmin || opts.allAccounts) return listAccounts();
+  /*
+   * A row on a GROUP covers the group and every entity under it, read
+   * at the time of asking. That is what makes "assigned to Dutch Miller"
+   * and "assigned to these two of its entities" different grants: the
+   * first follows a fourth entity being added, the second never does.
+   */
   const { rows } = await db().query<Db>(
-    `SELECT ${A_COLS}
+    `SELECT DISTINCT ${A_COLS}
        FROM dm_accounts a
-       JOIN dm_account_access x ON x.account_id = a.id
+       JOIN dm_account_access x
+         ON x.account_id = a.id OR x.account_id = a.parent_id
       WHERE x.email = $1
       ORDER BY a.name ASC`,
     [opts.email.trim().toLowerCase()]);
+  return rows.map(shape);
+}
+
+/** The entities directly under a group, oldest name first. */
+export async function childrenOf(groupId: string): Promise<Account[]> {
+  await ensure();
+  const { rows } = await db().query<Db>(
+    `SELECT ${COLS} FROM dm_accounts WHERE parent_id = $1 ORDER BY name ASC`,
+    [groupId]);
   return rows.map(shape);
 }
 
@@ -353,6 +385,18 @@ export async function setAssignedAccounts(
   const who = email.trim().toLowerCase();
   const all = new Set((await listAccounts()).map((a) => a.id));
   const keep = [...new Set(ids.map((i) => i.trim()))].filter((i) => all.has(i));
+  /*
+   * Entities are granted within ONE group. Somebody holding one entity
+   * of Dutch Miller and one of another group is almost certainly a
+   * mistake in the form, and the portal switcher would then offer two
+   * unrelated businesses side by side. Assigning the group itself is the
+   * way to say "all of them"; this refuses the half-way house.
+   */
+  const byId = new Map((await listAccounts()).map((a) => [a.id, a]));
+  const groups = new Set(keep.map((i) => byId.get(i)?.parentId).filter((g): g is string => !!g));
+  if (groups.size > 1) {
+    throw new Error("Entities can only be assigned from one group at a time.");
+  }
   const client = await db().connect();
   try {
     await client.query("BEGIN");
@@ -400,7 +444,11 @@ export async function forgetAccountAccess(email: string): Promise<void> {
  * Creating and deactivating
  * ------------------------------------------------------------------ */
 
-export type NewAccount = { name: string; slug?: string; affiliation?: string };
+export type NewAccount = {
+  name: string; slug?: string; affiliation?: string;
+  /** Make this an entity of that group. Omit for a top-level partner. */
+  parentId?: string;
+};
 
 export type Provisioned =
   | { ok: true; account: Account; created: boolean }
@@ -437,12 +485,22 @@ export async function createAccount(
   const affiliation = (input.affiliation ?? "").trim().slice(0, 80);
   const id = `acct_${slug.replace(/-/g, "")}_${Date.now().toString(36)}`;
 
+  let parentId: string | null = null;
+  if (input.parentId) {
+    const parent = await getAccount(input.parentId);
+    if (!parent) return { ok: false, problem: "That group no longer exists." };
+    if (parent.parentId) {
+      return { ok: false, problem: "An entity cannot have entities of its own; add it to the group instead." };
+    }
+    parentId = parent.id;
+  }
+
   const { rows } = await db().query<Db>(
-    `INSERT INTO dm_accounts (id, slug, name, affiliation, status, template_version, created_by)
-          VALUES ($1, $2, $3, $4, 'active', $5, $6)
+    `INSERT INTO dm_accounts (id, slug, name, affiliation, status, template_version, created_by, parent_id)
+          VALUES ($1, $2, $3, $4, 'active', $5, $6, $7)
      ON CONFLICT (slug) DO NOTHING
        RETURNING ${COLS}`,
-    [id, slug, name, affiliation, TEMPLATE_VERSION, by]);
+    [id, slug, name, affiliation, TEMPLATE_VERSION, by, parentId]);
 
   if (rows[0]) return { ok: true, account: shape(rows[0]), created: true };
 

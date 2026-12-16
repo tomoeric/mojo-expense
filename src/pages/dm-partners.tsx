@@ -27,6 +27,8 @@ export type PartnerAccount = {
   affiliation: string;
   line: string;
   status: "active" | "inactive";
+  /** The group this entity belongs to; null for a top-level partner. */
+  parentId: string | null;
   templateVersion: number;
   createdAt: string;
   createdBy: string;
@@ -99,7 +101,13 @@ export function DmPartnersPage() {
         </div>
       )}
 
-      {adding && <AddAccount reserved={q.data?.reserved ?? []} onDone={() => setAdding(false)} />}
+      {adding && (
+        <AddAccount
+          reserved={q.data?.reserved ?? []}
+          groups={list.filter((a) => !a.parentId && a.status === "active")}
+          onDone={() => setAdding(false)}
+        />
+      )}
 
       {!q.isPending && list.length === 0 && (
         <Empty>No partner accounts are available to you.</Empty>
@@ -107,8 +115,19 @@ export function DmPartnersPage() {
 
       {live.length > 0 && (
         <div className="space-y-2">
-          {live.map((a) => (
-            <AccountRow key={a.id} account={a} admin={admin} onManage={() => setManage(a)} />
+          {/* A group, then its entities beneath it and indented, so the
+              relationship reads without a legend. An entity whose group
+              is not in this person's list still shows, at the top level,
+              rather than vanishing. */}
+          {live.filter((a) => !a.parentId || !live.some((g) => g.id === a.parentId)).map((a) => (
+            <div key={a.id} className="space-y-2">
+              <AccountRow account={a} admin={admin} onManage={() => setManage(a)} />
+              {live.filter((e) => e.parentId === a.id).map((e) => (
+                <div key={e.id} className="ml-6">
+                  <AccountRow account={e} admin={admin} onManage={() => setManage(e)} />
+                </div>
+              ))}
+            </div>
           ))}
         </div>
       )}
@@ -209,12 +228,15 @@ function AccountRow({
  * the phone — and once a dealership has it in an email it should not
  * move.
  */
-function AddAccount({ reserved, onDone }: { reserved: string[]; onDone: () => void }) {
+function AddAccount({
+  reserved, groups, onDone,
+}: { reserved: string[]; groups: PartnerAccount[]; onDone: () => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [touched, setTouched] = useState(false);
   const [affiliation, setAffiliation] = useState("");
+  const [parentId, setParentId] = useState("");
   const [error, setError] = useState("");
 
   const suggest = (v: string) => v.trim().toLowerCase()
@@ -227,7 +249,7 @@ function AddAccount({ reserved, onDone }: { reserved: string[]; onDone: () => vo
       const res = await fetch("/api/dutch-miller/accounts", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, slug: path, affiliation }),
+        body: JSON.stringify({ name, slug: path, affiliation, parentId: parentId || undefined }),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error ?? "Could not create it.");
@@ -242,7 +264,24 @@ function AddAccount({ reserved, onDone }: { reserved: string[]; onDone: () => vo
 
   return (
     <div className="space-y-3 rounded-lg border border-border bg-card p-4">
-      <p className="text-sm font-semibold">A new partner</p>
+      <p className="text-sm font-semibold">{parentId ? "A new entity" : "A new partner"}</p>
+      {/* An entity is a separate legal business with its own portal,
+          members, vendors and registration. The group only holds the
+          defaults it inherits and decides who may open all of them. */}
+      <label className="block text-xs font-medium">
+        Belongs to a group <span className="text-muted-foreground">(optional)</span>
+        <select
+          value={parentId}
+          onChange={(e) => setParentId(e.target.value)}
+          className="mt-1 w-full rounded-md border border-border bg-background px-2.5 py-1.5
+                     text-sm sm:w-72"
+        >
+          <option value="">No, a partner on its own</option>
+          {groups.map((g) => (
+            <option key={g.id} value={g.id}>Entity of {g.name}</option>
+          ))}
+        </select>
+      </label>
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="block text-xs font-medium">
           Partner name
@@ -300,7 +339,7 @@ function AddAccount({ reserved, onDone }: { reserved: string[]; onDone: () => vo
         >
           {create.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
             : <Check className="h-3.5 w-3.5" />}
-          Create account
+          {parentId ? "Create entity" : "Create account"}
         </button>
         <button
           type="button"

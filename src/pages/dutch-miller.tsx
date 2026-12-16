@@ -94,6 +94,9 @@ type Access = {
 type PartnerRef = {
   id: string; slug: string; name: string; affiliation: string;
   line: string; status: "active" | "inactive";
+  parentId?: string | null;
+  /** The group's name, so an entity can say which business it belongs to. */
+  groupName?: string;
 };
 
 /**
@@ -410,7 +413,8 @@ export function DutchMillerApp({
                   now tells them. */}
               {access.accounts.map((a) => (
                 <option key={a.id} value={a.slug} className="text-black">
-                  {a.name}{a.status === "inactive" ? " (deactivated)" : ""}
+                  {a.groupName ? `${a.groupName} · ${a.name}` : a.name}
+                  {a.status === "inactive" ? " (deactivated)" : ""}
                 </option>
               ))}
             </select>

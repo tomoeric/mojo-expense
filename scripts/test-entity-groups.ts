@@ -1,0 +1,171 @@
+/**
+ * Entity groups: one partner, several legal entities, each its own portal.
+ *
+ *   pnpm exec tsx scripts/test-entity-groups.ts
+ *
+ * The failures here are quiet ones. Nothing crashes; somebody simply sees
+ * an entity they were not given, or an entity ignores a setting its group
+ * changed, or a fourth entity is silently missing from somebody who was
+ * meant to cover the group.
+ */
+import {
+  DUTCH_MILLER, accountsFor, assignedAccounts, childrenOf, createAccount,
+  forgetAccountAccess, getAccount, setAssignedAccounts,
+} from "../server/dutch-miller/accounts.js";
+import {
+  getAccountState, getPlacement, resetAccountState, resetPlacement,
+  setAccountState, setPlacement,
+} from "../server/dutch-miller/settings.js";
+import { db } from "../server/db.js";
+
+let failures = 0;
+const check = (label: string, ok: boolean, detail = ""): void => {
+  console.log(`  ${ok ? "ok  " : "FAIL"} ${label}${ok || !detail ? "" : ` — ${detail}`}`);
+  if (!ok) failures += 1;
+};
+const refused = async (fn: () => Promise<unknown>): Promise<string> => {
+  try { await fn(); return ""; } catch (e) { return (e as Error).message; }
+};
+
+const BY = "eric.s@mojocarwash.com";
+const ONE = "one-entity@dutchmiller.example";
+const TWO = "two-entities@dutchmiller.example";
+const GROUPWIDE = "whole-group@dutchmiller.example";
+const MIXED = "mixed@dutchmiller.example";
+const ids: string[] = [];
+const people = [ONE, TWO, GROUPWIDE, MIXED];
+const names = (list: { id: string }[]) => list.map((a) => a.id);
+type Saved = { key: string; value: unknown; updated_by: string };
+let savedDm: Saved[] = [];
+const find = (opts: { email: string }) =>
+  accountsFor({ ...opts, isAccountAdmin: false, allAccounts: false });
+
+try {
+  /*
+   * This test writes Dutch Miller's two group-level settings, so it
+   * keeps what was there and puts it back. Deleting them would be
+   * harmless on a scratch database and destructive on a real one.
+   */
+  savedDm = (await db().query<Saved>(
+    `SELECT key, value, updated_by FROM dm_settings
+      WHERE account_id = $1 AND key IN ('sticker_placement','dealer_account_active')`,
+    [DUTCH_MILLER]).catch(() => ({ rows: [] as Saved[] }))).rows;
+  console.log("1. Entities belong to a group, one level deep");
+  const a = await createAccount({ name: "Group Test Alpha", parentId: DUTCH_MILLER }, BY);
+  const b = await createAccount({ name: "Group Test Beta", parentId: DUTCH_MILLER }, BY);
+  const c = await createAccount({ name: "Group Test Gamma", parentId: DUTCH_MILLER }, BY);
+  if (!a.ok || !b.ok || !c.ok) throw new Error("could not create entities");
+  ids.push(a.account.id, b.account.id, c.account.id);
+  check("an entity records its group", a.account.parentId === DUTCH_MILLER);
+  check("Dutch Miller itself is top level", (await getAccount(DUTCH_MILLER))?.parentId === null);
+  const kids = names(await childrenOf(DUTCH_MILLER));
+  check("the group lists its entities",
+    [a, b, c].every((x) => x.ok && kids.includes(x.account.id)));
+  const deep = await createAccount({ name: "Too Deep", parentId: a.account.id }, BY);
+  check("an entity cannot have entities of its own", !deep.ok);
+  const orphan = await createAccount({ name: "Orphan", parentId: "acct_nope" }, BY);
+  check("a group that does not exist is refused", !orphan.ok);
+
+  console.log("\n2. Assigning one entity gives that entity and nothing beside it");
+  await setAssignedAccounts(ONE, [a.account.id], BY);
+  const mine = names(await find({ email: ONE }));
+  check("they hold the entity", mine.includes(a.account.id));
+  check("…not its sibling", !mine.includes(b.account.id) && !mine.includes(c.account.id));
+  check("…and not the group", !mine.includes(DUTCH_MILLER));
+
+  console.log("\n3. A chosen set holds exactly those");
+  await setAssignedAccounts(TWO, [a.account.id, b.account.id], BY);
+  const two = names(await find({ email: TWO }));
+  check("both are held", two.includes(a.account.id) && two.includes(b.account.id));
+  check("the third is not", !two.includes(c.account.id));
+
+  console.log("\n4. Assigning the group covers every entity, including later ones");
+  await setAssignedAccounts(GROUPWIDE, [DUTCH_MILLER], BY);
+  const before = names(await find({ email: GROUPWIDE }));
+  check("all three entities are held",
+    [a, b, c].every((x) => x.ok && before.includes(x.account.id)));
+  check("…and the group", before.includes(DUTCH_MILLER));
+  const d = await createAccount({ name: "Group Test Delta", parentId: DUTCH_MILLER }, BY);
+  if (!d.ok) throw new Error(d.problem);
+  ids.push(d.account.id);
+  check("an entity added afterwards is covered with no change",
+    names(await find({ email: GROUPWIDE })).includes(d.account.id));
+  check("…but not for somebody given a chosen set",
+    !names(await find({ email: TWO })).includes(d.account.id));
+  check("…nor for somebody given one entity",
+    !names(await find({ email: ONE })).includes(d.account.id));
+
+  console.log("\n5. Entities from two different groups cannot be mixed");
+  const other = await createAccount({ name: "Other Group Test" }, BY);
+  if (!other.ok) throw new Error(other.problem);
+  ids.push(other.account.id);
+  const rival = await createAccount({ name: "Other Entity", parentId: other.account.id }, BY);
+  if (!rival.ok) throw new Error(rival.problem);
+  ids.push(rival.account.id);
+  const msg = await refused(() =>
+    setAssignedAccounts(MIXED, [a.account.id, rival.account.id], BY));
+  check("refused with a sentence", /one group/i.test(msg), msg);
+  check("…and nothing was written", (await assignedAccounts(MIXED)).length === 0);
+
+  console.log("\n6. Settings: the entity's own, then the group's, then the default");
+  check("with nothing set, the default and says so",
+    (await getPlacement(a.account.id)).source === "default"
+    && (await getPlacement(a.account.id)).placement === "inside");
+  await setPlacement("outside", BY, DUTCH_MILLER);
+  const inherited = await getPlacement(a.account.id);
+  check("an entity follows the group's value",
+    inherited.placement === "outside" && inherited.source === "group", JSON.stringify(inherited));
+  await setPlacement("inside", BY, a.account.id);
+  const own = await getPlacement(a.account.id);
+  check("its own value wins and says so",
+    own.placement === "inside" && own.source === "entity");
+  check("a sibling still follows the group",
+    (await getPlacement(b.account.id)).placement === "outside");
+  await setPlacement("inside", BY, DUTCH_MILLER);
+  check("changing the group reaches an entity that never overrode",
+    (await getPlacement(b.account.id)).placement === "inside");
+  await setPlacement("outside", BY, DUTCH_MILLER);
+  const reset = await resetPlacement(a.account.id);
+  check("reset returns to following the group",
+    reset.source === "group" && reset.placement === "outside");
+
+  console.log("\n7. The partner-access switch inherits the same way, safely");
+  check("open by default", (await getAccountState(a.account.id)).active === true);
+  await setAccountState(false, "Group agreement under review", BY, DUTCH_MILLER);
+  const shut = await getAccountState(a.account.id);
+  check("an entity follows the group being shut",
+    shut.active === false && shut.source === "group");
+  await setAccountState(true, "", BY, a.account.id);
+  check("an entity can override and stay open",
+    (await getAccountState(a.account.id)).active === true);
+  check("a sibling without an override stays shut",
+    (await getAccountState(b.account.id)).active === false);
+  await resetAccountState(a.account.id);
+  await setAccountState(true, "", BY, DUTCH_MILLER);
+  check("opening the group opens followers again",
+    (await getAccountState(b.account.id)).active === true);
+
+  console.log("\n8. A top-level partner with no group behaves exactly as before");
+  check("Dutch Miller's own placement reads its own row",
+    ["entity", "default"].includes((await getPlacement(DUTCH_MILLER)).source));
+  check("another top-level partner is unaffected by Dutch Miller's value",
+    (await getPlacement(other.account.id)).source === "default");
+} finally {
+  for (const p of people) {
+    await forgetAccountAccess(p).catch(() => undefined);
+  }
+  await db().query(
+    `DELETE FROM dm_settings WHERE account_id = $1
+        AND key IN ('sticker_placement','dealer_account_active')`,
+    [DUTCH_MILLER]).catch(() => undefined);
+  for (const r of savedDm) {
+    await db().query(
+      `INSERT INTO dm_settings (key, value, updated_by, account_id) VALUES ($1, $2::jsonb, $3, $4)
+       ON CONFLICT (account_id, key) DO NOTHING`,
+      [r.key, JSON.stringify(r.value), r.updated_by, DUTCH_MILLER]).catch(() => undefined);
+  }
+  await db().query("DELETE FROM dm_settings WHERE account_id = ANY($1)", [ids]).catch(() => undefined);
+  await db().query("DELETE FROM dm_accounts WHERE id = ANY($1)", [ids]).catch(() => undefined);
+  console.log(failures === 0 ? "\nPASS" : `\n${failures} FAILED`);
+  process.exit(failures === 0 ? 0 : 1);
+}

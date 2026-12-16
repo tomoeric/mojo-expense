@@ -17,6 +17,7 @@ type DmUser = {
 type PartnerRef = {
   id: string; name: string; affiliation: string;
   line: string; status: "active" | "inactive";
+  parentId?: string | null;
 };
 type Person = {
   email: string;
@@ -824,7 +825,9 @@ function PartnerScope({ person, accounts }: { person: Person; accounts: PartnerR
     );
   }
   if (!person.user) return null;
-  const names = accounts.filter((a) => person.accounts.includes(a.id)).map((a) => a.name);
+  const names = accounts.filter((a) => person.accounts.includes(a.id)).map((a) =>
+    // A group grant is wider than one name suggests, so the list says so.
+    accounts.some((e) => e.parentId === a.id) ? `${a.name} (all entities)` : a.name);
   return (
     <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
       {names.length === 0
@@ -861,6 +864,8 @@ function AssignPartners({
   const [all, setAll] = useState(person.allAccounts);
   const [picked, setPicked] = useState<string[]>(person.accounts);
   const invited = person.user?.authMethod === "link";
+  /** Top-level partners and groups. An entity is listed under its group. */
+  const tops = accounts.filter((a) => !a.parentId || !accounts.some((g) => g.id === a.parentId));
 
   return (
     <div className="mt-2 space-y-3 rounded-lg border border-border bg-muted/30 p-3">
@@ -888,23 +893,59 @@ function AssignPartners({
         {accounts.length === 0 && (
           <p className="text-xs text-muted-foreground">There are no partner accounts.</p>
         )}
-        {accounts.map((a) => (
-          <label key={a.id} className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={all || picked.includes(a.id)}
-              onChange={(e) => setPicked((v) => (e.target.checked
-                ? [...v, a.id]
-                : v.filter((x) => x !== a.id)))}
-            />
-            <span className="truncate">
-              {a.line}
-              {a.status === "inactive" && (
-                <span className="ml-1 text-amber-700 dark:text-amber-400">· deactivated</span>
-              )}
-            </span>
-          </label>
-        ))}
+        {tops.map((a) => {
+          const kids = accounts.filter((e) => e.parentId === a.id);
+          const groupPicked = picked.includes(a.id);
+          return (
+            <div key={a.id} className="space-y-1">
+              <label className="flex items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={all || groupPicked}
+                  onChange={(e) => setPicked((v) => (e.target.checked
+                    // The group covers its entities, so their own ticks go.
+                    ? [...v.filter((x) => !kids.some((k) => k.id === x)), a.id]
+                    : v.filter((x) => x !== a.id)))}
+                />
+                <span className="truncate">
+                  {a.line}
+                  {a.status === "inactive" && (
+                    <span className="ml-1 text-amber-700 dark:text-amber-400">· deactivated</span>
+                  )}
+                  {kids.length > 0 && (
+                    <span className="block text-muted-foreground">
+                      Whole group: every entity below, including ones added later.
+                    </span>
+                  )}
+                </span>
+              </label>
+              {kids.map((k) => (
+                <label key={k.id} className="ml-6 flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={all || groupPicked || picked.includes(k.id)}
+                    disabled={all || groupPicked}
+                    onChange={(e) => setPicked((v) => (e.target.checked
+                      // Entities come from one group at a time: choosing one
+                      // here drops any chosen from another group.
+                      ? [...v.filter((x) => {
+                          const other = accounts.find((o) => o.id === x);
+                          return !other?.parentId || other.parentId === a.id;
+                        }), k.id]
+                      : v.filter((x) => x !== k.id)))}
+                  />
+                  <span className="truncate">
+                    {k.line}
+                    {k.status === "inactive" && (
+                      <span className="ml-1 text-amber-700 dark:text-amber-400">· deactivated</span>
+                    )}
+                  </span>
+                </label>
+              ))}
+            </div>
+          );
+        })}
       </div>
 
       <div className="flex gap-2">

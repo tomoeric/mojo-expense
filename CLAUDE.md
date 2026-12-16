@@ -52,7 +52,7 @@ the blocks.
 ## Deploy fetch over a read-only SSH deploy key (no GitHub credential prompt)
 
 - **`scripts/deploy-fetch.sh` is the normal first line of the deploy block.** It
-  fetches `origin/main` over SSH with a read-only GitHub deploy key held in the
+  fetches `origin/main` over SSH with a GitHub deploy key (this one was given write access by the owner; the script only fetches) held in the
   Replit secret `DEPLOY_SSH_PRIVATE_KEY` (name only; never print, store or paste
   the value), so the Replit Shell does not stop on "Pass GitHub Credentials".
   Claude cannot click that prompt for the person, and the plain HTTPS fetch fails
@@ -689,6 +689,49 @@ cannot see its data.
   or assign themselves another. Tested over HTTP, not just in the model.
 - **Account scope and business permissions are separate questions.** Holding an
   account says nothing about what you may do in it; that is still the role.
+
+### Entity groups: several legal entities under one partner
+
+`dm_accounts.parent_id`. A **group** is a partner that has entities; an
+**entity** is a partner whose `parent_id` names a group. Dutch Miller is the
+first group, with three separate legal entities beneath it.
+
+- **An entity is a full partner in its own right**: its own slug and portal
+  (`/<slug>`), members, vendors, registration, layout, rail and settings. The
+  group is not a workplace. It holds defaults and decides who may open all of
+  its entities. Nothing about an entity's records changed: the id is still the
+  only ownership key.
+- **One level only.** An entity cannot have entities (`createAccount` refuses).
+  A group is a top-level partner; there is no separate table for it.
+- **People are assigned an entity, a chosen set of entities from ONE group, or
+  the group.** A `dm_account_access` row on the group covers the group and every
+  entity under it, **read at query time** in `accountsFor` (`ON x.account_id =
+  a.id OR x.account_id = a.parent_id`), so an entity added later is covered with
+  nothing to re-copy. Never expand a group grant into one row per entity: that
+  is a snapshot, and the day a fourth entity is added somebody silently lacks it.
+- **`setAssignedAccounts` refuses entities from two groups** ("Entities can only
+  be assigned from one group at a time"), and the route returns it as a 400. The
+  form enforces it too, but the model decides.
+- **Switching is the model**: there is deliberately no combined list across
+  entities. Somebody who holds a group picks an entity from the header switcher,
+  which names the group ahead of the entity. The default landing account prefers
+  an entity over its group.
+- **Settings resolve entity, then group, then platform default**, at READ time
+  (`readInherited` in `settings.ts`), never copied down. A change on the group
+  reaches every entity that has not set its own. `source` on the result says
+  which level answered, so a screen can say "inherited from the group". Resetting
+  an entity (`/settings/placement/reset`, `/account/reset`) deletes ITS OWN row
+  so it follows the group again; it never writes the group's value into the
+  entity, which would be a copy that stops following.
+- **Not inherited, on purpose**: vendor records (per entity), members, tags
+  (the RFID pool stays global), registration and audit. Sharing one approved
+  vendor across entities is a different feature and has not been built.
+- **Who may create or change them**: creating an entity is the account
+  administrator's alone, like creating any partner. Widening somebody to a group
+  is a scope grant and stays with them too.
+- `scripts/test-entity-groups.ts`. Not covered by it: the HTTP routes for
+  create-with-parent and the reset buttons, and a browser pass over the new
+  partner list and assignment form.
 
 ### Two switches, and they are not the same
 
