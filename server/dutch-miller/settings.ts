@@ -93,6 +93,51 @@ async function write<T>(key: string, value: T, by: string, scope = SHARED): Prom
     [key, JSON.stringify(value), by, scope]);
 }
 
+
+/* ------------------------------------------------------------------ *
+ * Inheritance: the entity's own value, then its group's, then default
+ * ------------------------------------------------------------------ */
+
+/** Where a resolved value came from, so a screen can say so. */
+export type Source = "entity" | "group" | "default";
+
+/**
+ * Read an account-level setting, falling back to the group the account
+ * belongs to.
+ *
+ * Resolved at READ time and never copied down, for the same reason the
+ * page layouts are: an entity that has not set a value must follow a
+ * later change to its group, and one that has must keep its own. Copying
+ * the group's value into each entity on creation would be a fork on day
+ * one that nothing on screen admitted to.
+ *
+ * A top-level partner has no group, so for it this is the old two-step
+ * read and every existing value is unchanged.
+ */
+async function readInherited<T>(
+  key: string, fallback: T, account: string,
+): Promise<{ value: T; source: Source }> {
+  await ensure();
+  const { rows } = await db().query<{ value: T; account_id: string }>(
+    `SELECT s.value, s.account_id
+       FROM dm_settings s
+       JOIN dm_accounts a ON a.id = $2
+      WHERE s.key = $1 AND (s.account_id = a.id OR s.account_id = a.parent_id)
+      ORDER BY (s.account_id = a.id) DESC
+      LIMIT 1`,
+    [key, account]);
+  const row = rows[0];
+  if (!row) return { value: fallback, source: "default" };
+  return { value: row.value, source: row.account_id === account ? "entity" : "group" };
+}
+
+/** Remove an entity's own value so it follows its group again. */
+async function clearOwn(key: string, account: string): Promise<void> {
+  await ensure();
+  await db().query("DELETE FROM dm_settings WHERE key = $1 AND account_id = $2",
+    [key, account]);
+}
+
 /* ------------------------------------------------------------------ *
  * Who hears about a new signup
  * ------------------------------------------------------------------ */
@@ -389,16 +434,25 @@ const PLACEMENT_KEY = "sticker_placement";
 
 export type PlacementSetting = {
   placement: Placement;
+  /** Set here, inherited from the group, or the platform default. */
+  source: Source;
   updatedAt: string | null;
   updatedBy: string | null;
 };
 
 export async function getPlacement(account: string): Promise<PlacementSetting> {
-  const stored = await read<unknown>(PLACEMENT_KEY, null, account);
+  const got = await readInherited<unknown>(PLACEMENT_KEY, null, account);
   return {
-    placement: isPlacement(stored) ? stored : "inside",
+    placement: isPlacement(got.value) ? got.value : "inside",
+    source: isPlacement(got.value) ? got.source : "default",
     ...await meta(PLACEMENT_KEY, account),
   };
+}
+
+/** Stop overriding: this entity follows its group (or the default) again. */
+export async function resetPlacement(account: string): Promise<PlacementSetting> {
+  await clearOwn(PLACEMENT_KEY, account);
+  return getPlacement(account);
 }
 
 export async function setPlacement(
@@ -436,6 +490,7 @@ const ACCOUNT_KEY = "dealer_account_active";
 
 export type AccountState = {
   active: boolean;
+  source: Source;
   /** Why it was switched off, shown to the dealer who tries. */
   reason: string;
   updatedAt: string | null;
@@ -443,13 +498,21 @@ export type AccountState = {
 };
 
 export async function getAccountState(account: string): Promise<AccountState> {
-  const stored = await read<Record<string, unknown> | null>(ACCOUNT_KEY, null, account);
+  const got = await readInherited<Record<string, unknown> | null>(ACCOUNT_KEY, null, account);
+  const stored = got.value;
   return {
     // Absent means open. A setting appearing must not shut a door.
     active: stored === null ? true : stored.active !== false,
+    source: got.source,
     reason: String(stored?.reason ?? ""),
     ...await meta(ACCOUNT_KEY, account),
   };
+}
+
+/** Stop overriding: this entity follows its group's door again. */
+export async function resetAccountState(account: string): Promise<AccountState> {
+  await clearOwn(ACCOUNT_KEY, account);
+  return getAccountState(account);
 }
 
 export async function setAccountState(
