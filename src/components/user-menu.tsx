@@ -47,7 +47,7 @@ export function UserMenu({
         title={user.email}
         className="flex items-center gap-2 rounded-full py-1 pr-2.5 pl-1 text-xs text-white/80 transition-colors hover:bg-white/10 hover:text-white"
       >
-        <span className="grid h-6 w-6 place-items-center rounded-full bg-white/15 text-[10px] font-bold">
+        <span className="grid h-6 w-6 place-items-center rounded-full bg-[#29f558] text-[10px] font-bold text-[#0a1529]">
           {initials}
         </span>
         <span className="hidden max-w-40 truncate sm:inline">{user.name}</span>
