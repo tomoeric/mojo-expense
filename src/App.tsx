@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/api";
 import {
@@ -23,6 +24,16 @@ import { DutchMillerApp } from "@/pages/dutch-miller";
  */
 export function App() {
   const auth = useAuth();
+
+  // The signed-out doors below are chosen from the hash, so a hash change
+  // has to re-render. Without this, "Sign in with email" on the sign-in
+  // page moved the URL to #/signin and left the Microsoft page on screen.
+  const [, setHashTick] = useState(0);
+  useEffect(() => {
+    const onHash = () => setHashTick((n) => n + 1);
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   if (auth.isPending) {
     return (

@@ -172,6 +172,25 @@ deployment.
   interface changes presentation only. Whatever it protected is enforced on
   the server, or it is not enforced.
 
+## The sign-in page matches MOJO Mission Control
+
+- **`src/components/sign-in.tsx` is a copy of mojomissioncontrol.com's login
+  look**: night-blue field, the site-dot map (`sign-in-sites.ts`, copied from
+  Mission Control's bundle), floating droplets, MOJO FAMILY OF BRANDS, white
+  card. The assets are in `public/logos/` as webp, resized from Mission
+  Control's PNGs; served before any auth guard by `express.static`. Inter and
+  Outfit come from Google Fonts in `index.html`, and only this page names them.
+- **What differs from Mission Control is deliberate**: the pill and the
+  top-right say MOJO Car Wash Partners, the tagline and the "18 brands · 155
+  sites" caption are gone (owner's call), and **"Sign in with email" is the
+  dealer's emailed link (`#/signin`), never a password form** — this app has
+  no passwords. Don't copy Mission Control's email/password form across.
+- **The shell re-renders on `hashchange`** (`App.tsx`). The signed-out doors
+  are picked from the hash, and without the listener the email link changed
+  the URL and left the Microsoft page on screen.
+- `scripts/test-signin-ui.ts` (needs a build) checks all of the above in a
+  browser at desktop and phone widths, including that the email link switches.
+
 ## Two apps on one deployment
 
 - **Emburse and Dutch Miller share this VM, this sign-in and this origin, and
