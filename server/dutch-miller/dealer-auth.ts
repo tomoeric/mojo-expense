@@ -8,15 +8,22 @@ import { sessionTtlMs } from "../auth/session-policy.js";
 import { button, isMailConfigured, layout, sendMail } from "../mail.js";
 import { LOCKOUT, audit, lockState, minutesLeft, requestMeta } from "./audit.js";
 import {
-  CODE_TTL_MINUTES, LOGIN_TTL_MINUTES, issueCode, issueToken, peekToken, redeemToken,
+  CODE_TTL_MINUTES, codeSentRecently, issueCode, issueToken, peekToken, redeemToken,
   verifyCode,
 } from "./invites.js";
 import { getAccountState } from "./settings.js";
 import { activateDmUser, getDmUser, isSuperEmail, markInvited } from "./users.js";
-import { DEVICE_COOKIE, TRUST_DAYS, deviceLabel, isTrusted, trustDevice } from "./devices.js";
 
 /**
- * The second door: dealer staff, signing in with an emailed one-time link.
+ * The second door: dealer staff, signing in with a six-digit emailed code.
+ *
+ *   SIGN-IN IS CODE-ONLY, EVERY TIME (owner, 2026-12-18). Enter the
+ *   address, receive a code at THAT address, type it. 15 minutes, five
+ *   guesses per code. There is no link to click and no trusted-browser
+ *   skip: a remembered browser is a code nobody was asked for. The
+ *   one-time LINK survives only for first-time account setup (invites).
+ *   The code is only ever mailed to the address typed, and only when
+ *   that address is an active invited dealer account.
  *
  * Mounted OUTSIDE the app guards, because nobody using it is signed in
  * yet. That makes it the most exposed surface in the product, so the rules
@@ -36,16 +43,7 @@ import { DEVICE_COOKIE, TRUST_DAYS, deviceLabel, isTrusted, trustDevice } from "
 
 export const dealerAuthRouter: IRouter = Router();
 
-/**
- * The browser that asked for a login link.
- *
- * Kept only so a link opened where it was requested can skip the code on
- * the SAME visit. Durable trust is a separate thing — see `devices.ts`:
- * the first sign-in from a browser asks for a code, and that browser is
- * then trusted for two weeks.
- */
-const NONCE_COOKIE = "dm_link";
-/** A half-finished sign-in: redeemed the link, still owes a code. */
+/** A half-finished sign-in: asked for a code, still owes it. */
 const PENDING_COOKIE = "dm_pending";
 const PENDING_TTL_MS = 20 * 60 * 1000;
 
@@ -125,17 +123,6 @@ const clearPending = (res: Response) => res.clearCookie(PENDING_COOKIE, { path: 
  * row, so revoking later invalidates this cookie without waiting for it to
  * expire.
  */
-/** Remember this browser for two weeks, so the next sign-in needs no code. */
-async function rememberDevice(req: Request, res: Response, email: string): Promise<void> {
-  const { secret, maxAgeMs } = await trustDevice(email, deviceLabel(req.headers["user-agent"]));
-  res.cookie(DEVICE_COOKIE, secret, {
-    httpOnly: true, secure: secure(), sameSite: "lax", path: "/", maxAge: maxAgeMs,
-  });
-}
-
-const deviceSecret = (req: Request): string | undefined =>
-  (req.cookies as Record<string, string | undefined> | undefined)?.[DEVICE_COOKIE];
-
 async function signIn(res: Response, email: string): Promise<SessionUser | null> {
   /*
    * The partner account, before the person.
@@ -199,30 +186,14 @@ async function sendInvite(req: Request, email: string, token: string): Promise<v
   ));
 }
 
-async function sendLoginLink(
-  req: Request, email: string, token: string, code: string,
-): Promise<void> {
-  const url = `${origin(req)}/api/dm-auth/redeem?token=${encodeURIComponent(token)}`;
-  await sendMail(email, "Your Dutch Miller sign-in link", layout(
-    "Sign in to Dutch Miller",
-    `${button(url, "Sign in")}
-     <p style="margin:0 0 6px;font-size:15px">If you open the link on a different device
-       from the one you asked on, it will ask for this code:</p>
+async function sendSignInCode(email: string, code: string): Promise<void> {
+  await sendMail(email, "Your Dutch Miller sign-in code", layout(
+    "Your sign-in code",
+    `<p style="margin:0 0 10px;font-size:15px">Enter this code to finish signing in to Dutch Miller:</p>
      <p style="margin:0 0 18px;font-size:30px;font-weight:700;letter-spacing:.18em">${code}</p>
      <p style="margin:0;font-size:13px;color:#71717a">
-       The link works once and expires in ${LOGIN_TTL_MINUTES} minutes.</p>`,
-    "If you did not ask to sign in, ignore this — nobody can use the link without this email.",
-  ));
-}
-
-async function sendCode(email: string, code: string): Promise<void> {
-  await sendMail(email, "Your Dutch Miller confirmation code", layout(
-    "Confirm your email address",
-    `<p style="margin:0 0 10px;font-size:15px">Enter this code to finish setting up your account:</p>
-     <p style="margin:0 0 18px;font-size:30px;font-weight:700;letter-spacing:.18em">${code}</p>
-     <p style="margin:0;font-size:13px;color:#71717a">
-       It expires in ${CODE_TTL_MINUTES} minutes.</p>`,
-    "If you were not setting up an account, ignore this.",
+       It works once and expires in ${CODE_TTL_MINUTES} minutes.</p>`,
+    "If you did not try to sign in, ignore this. Nobody can sign in without this email.",
   ));
 }
 
@@ -236,11 +207,48 @@ dealerAuthRouter.get("/config", (_req: Request, res: Response) => {
 });
 
 /**
- * Ask for a sign-in link.
+ * Mail a sign-in code, if and only if this address may have one.
  *
- * Always answers the same thing. The work behind it differs — an unknown
- * or disabled address gets no email — but the caller cannot tell, which is
- * the point.
+ * The ONE place a login code is issued, used by the first request and by
+ * resend, so neither can mail an address the other would refuse. An
+ * address that was never invited, is disabled, belongs at the Microsoft
+ * door, or has not finished setting up gets nothing, and the caller
+ * cannot tell. Returns without sending when a code went out in the last
+ * 30 seconds: a resend button is otherwise a way to mail somebody's
+ * inbox in a loop.
+ */
+async function sendLoginCodeIfAllowed(req: Request, email: string): Promise<void> {
+  const row = await getDmUser(email);
+  if (!row || row.authMethod !== "link" || isSuperEmail(email)) {
+    if (!row) await audit({ action: "login.unknown", subject: email, ...from(req) });
+    return;
+  }
+  if (row.status === "disabled") {
+    await audit({ action: "login.rejected", subject: email, ...from(req), detail: "disabled" });
+    return;
+  }
+  if (row.status === "invited") {
+    // Never set up, so the way in is still the invite link, not a code.
+    const t = await issueToken({ email, kind: "invite", ...from(req), bindBrowser: false });
+    await sendInvite(req, email, t.token);
+    await audit({ action: "invite.resent", subject: email, ...from(req) });
+    return;
+  }
+  if (await codeSentRecently(email, RESEND_COOLDOWN_SECONDS)) return;
+  await sendSignInCode(email, await issueCode(email));
+  await audit({ action: "code.sent", subject: email, ...from(req), detail: "sign-in" });
+}
+
+/** Seconds before another code may be mailed to the same address. */
+const RESEND_COOLDOWN_SECONDS = 30;
+
+/**
+ * Ask for a sign-in code.
+ *
+ * Always answers the same thing, and ALWAYS parks the half-finished
+ * sign-in in the pending cookie, known address or not, so the next
+ * screen is the same for everybody. The work behind it differs, and the
+ * caller cannot tell.
  */
 dealerAuthRouter.post("/request", async (req: Request, res: Response) => {
   const email = String((req.body as { email?: unknown })?.email ?? "").trim().toLowerCase();
@@ -253,7 +261,7 @@ dealerAuthRouter.post("/request", async (req: Request, res: Response) => {
 
   const lock = await lockState(email);
   if (lock.locked) {
-    await audit({ action: "locked.out", subject: email, ...from(req), detail: "link request" });
+    await audit({ action: "locked.out", subject: email, ...from(req), detail: "code request" });
     res.status(429).json({
       error: `Too many attempts. Try again in ${minutesLeft(lock.until)} minutes.`,
     });
@@ -261,41 +269,8 @@ dealerAuthRouter.post("/request", async (req: Request, res: Response) => {
   }
   await audit({ action: "login.requested", subject: email, ...from(req) });
 
-  const row = await getDmUser(email);
-  // An account admin and any staff account belong at the Microsoft door; so
-  // does an address that was never invited. All three get the same
-  // silence — but an address nobody has ever invited is recorded
-  // separately, because somebody working through a list of guesses
-  // looks exactly like this and nothing else does.
-  if (!row || row.authMethod !== "link" || isSuperEmail(email)) {
-    if (!row) await audit({ action: "login.unknown", subject: email, ...from(req) });
-    res.json(same);
-    return;
-  }
-  if (row.status === "disabled") {
-    await audit({ action: "login.rejected", subject: email, ...from(req), detail: "disabled" });
-    res.json(same);
-    return;
-  }
-
   try {
-    if (row.status === "invited") {
-      const t = await issueToken({ email, kind: "invite", ...from(req), bindBrowser: false });
-      await sendInvite(req, email, t.token);
-      await audit({ action: "invite.resent", subject: email, ...from(req) });
-    } else {
-      const t = await issueToken({ email, kind: "login", ...from(req) });
-      const code = await issueCode(email);
-      await sendLoginLink(req, email, t.token, code);
-      if (t.browserNonce) {
-        res.cookie(NONCE_COOKIE, t.browserNonce, {
-          httpOnly: true, secure: secure(), sameSite: "lax", path: "/",
-          maxAge: LOGIN_TTL_MINUTES * 60_000,
-        });
-      }
-      await audit({ action: "login.sent", subject: email, ...from(req) });
-      await audit({ action: "code.sent", subject: email, ...from(req) });
-    }
+    await sendLoginCodeIfAllowed(req, email);
   } catch (err) {
     // A mail failure is ours, not theirs, and saying "sent" when nothing
     // was sent leaves somebody waiting on an email that is not coming.
@@ -303,6 +278,7 @@ dealerAuthRouter.post("/request", async (req: Request, res: Response) => {
     res.status(500).json({ error: "We could not send the email. Tell your MOJO contact." });
     return;
   }
+  setPending(res, { email, kind: "login", exp: Date.now() + CODE_TTL_MINUTES * 60_000 });
   res.json(same);
 });
 
@@ -327,10 +303,17 @@ dealerAuthRouter.get("/redeem", async (req: Request, res: Response) => {
     res.redirect(`/#/signin?link=${out.reason}`);
     return;
   }
+  // Sign-in LINKS are retired: a login is a code now. One emailed before
+  // the change opens nothing, and says to ask for a code instead.
+  if (out.kind !== "invite") {
+    await audit({ action: "login.rejected", subject: out.email, ...from(req), detail: "link retired" });
+    res.redirect("/#/signin?link=expired");
+    return;
+  }
   setPending(res, {
     email: out.email, kind: out.kind, token, exp: Date.now() + PENDING_TTL_MS,
   });
-  res.redirect(out.kind === "invite" ? "/#/welcome" : "/#/continue");
+  res.redirect("/#/welcome");
 });
 
 /**
@@ -342,12 +325,11 @@ dealerAuthRouter.get("/redeem", async (req: Request, res: Response) => {
  */
 dealerAuthRouter.post("/continue", async (req: Request, res: Response) => {
   const p = readPending(req);
-  if (!p?.token) {
+  if (!p?.token || p.kind !== "invite") {
     res.status(400).json({ error: "That link has expired. Ask for a new one.", reason: "expired" });
     return;
   }
-  const nonce = (req.cookies as Record<string, string | undefined> | undefined)?.[NONCE_COOKIE];
-  const out = await redeemToken(p.token, nonce);
+  const out = await redeemToken(p.token, undefined);
   if (!out.ok) {
     clearPending(res);
     await audit({ action: "login.rejected", subject: p.email, ...from(req), detail: `link ${out.reason}` });
@@ -355,49 +337,12 @@ dealerAuthRouter.post("/continue", async (req: Request, res: Response) => {
     return;
   }
 
-  res.clearCookie(NONCE_COOKIE, { path: "/" });
   // Spent. Keep the pending cookie for the step that follows, without the
   // token in it.
   setPending(res, { email: out.email, kind: out.kind, exp: Date.now() + PENDING_TTL_MS });
 
-  if (out.kind === "invite") {
-    await audit({ action: "invite.redeemed", subject: out.email, ...from(req) });
-    res.json({ kind: "invite", email: out.email });
-    return;
-  }
-
-  // A code is asked for on the FIRST sign-in from a browser, and not
-  // again for two weeks. `sameBrowser` lets somebody who asked and
-  // clicked in one sitting through on their very first go; after that it
-  // is the trusted-device row that decides.
-  const trusted = await isTrusted(out.email, deviceSecret(req));
-  if (trusted || out.sameBrowser) {
-    const user = await signIn(res, out.email);
-    await audit({
-      action: user ? "login.redeemed" : "login.rejected",
-      subject: out.email, ...from(req),
-      detail: user ? (trusted ? "trusted device" : "same browser") : "not active",
-    });
-    if (!user) { res.status(403).json({ error: "That account is not active." }); return; }
-    // Same-browser but not yet trusted: start the two weeks now, so the
-    // next sign-in from here is the one that skips the code.
-    if (!trusted) await rememberDevice(req, res, out.email);
-    // The session actually exists now. Recorded apart from the link
-    // being redeemed, because a redeemed link that then failed the
-    // account check is a different fact from somebody getting in.
-    await audit({
-      action: "login.ok", subject: out.email, ...from(req),
-      detail: trusted ? "trusted device" : "same browser",
-    });
-    res.json({ kind: "login", signedIn: true });
-    return;
-  }
-
-  await audit({
-    action: "login.redeemed", subject: out.email, ...from(req),
-    detail: "new device — code required",
-  });
-  res.json({ kind: "login", signedIn: false, needsCode: true, trustDays: TRUST_DAYS });
+  await audit({ action: "invite.redeemed", subject: out.email, ...from(req) });
+  res.json({ kind: "invite", email: out.email });
 });
 
 function linkMessage(reason: string): string {
@@ -416,7 +361,7 @@ dealerAuthRouter.get("/pending", (req: Request, res: Response) => {
 dealerAuthRouter.post("/verify", async (req: Request, res: Response) => {
   const p = readPending(req);
   if (!p || p.kind !== "login") {
-    res.status(400).json({ error: "That sign-in has expired. Ask for a new link." });
+    res.status(400).json({ error: "That sign-in has expired. Start again." });
     return;
   }
   const lock = await lockState(p.email);
@@ -435,16 +380,9 @@ dealerAuthRouter.post("/verify", async (req: Request, res: Response) => {
     res.status(403).json({ error: "That account is not active." });
     return;
   }
-  await rememberDevice(req, res, p.email);
-  await audit({
-    action: "code.verified", subject: p.email, ...from(req),
-    detail: `device trusted for ${TRUST_DAYS} days`,
-  });
-  await audit({
-    action: "login.ok", subject: p.email, ...from(req),
-    detail: "emailed link plus confirmation code",
-  });
-  res.json({ ok: true, trustDays: TRUST_DAYS });
+  await audit({ action: "code.verified", subject: p.email, ...from(req) });
+  await audit({ action: "login.ok", subject: p.email, ...from(req), detail: "emailed code" });
+  res.json({ ok: true });
 });
 
 /** The details somebody enters about themselves, checked the same way twice. */
@@ -520,8 +458,7 @@ dealerAuthRouter.post("/resend-code", async (req: Request, res: Response) => {
     return;
   }
   try {
-    await sendCode(p.email, await issueCode(p.email));
-    await audit({ action: "code.sent", subject: p.email, ...from(req), detail: "resend" });
+    await sendLoginCodeIfAllowed(req, p.email);
   } catch {
     res.status(500).json({ error: "We could not send the email. Tell your MOJO contact." });
     return;
@@ -529,13 +466,18 @@ dealerAuthRouter.post("/resend-code", async (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-function codeMessage(reason: string, left: number): string {
-  if (reason === "expired") return "That code has expired. Ask for a new one.";
-  if (reason === "none") return "There is no code waiting. Ask for a new one.";
-  if (reason === "too-many") return "Too many wrong codes. Ask for a new one.";
-  return left > 0
-    ? `That code is not right. ${left} ${left === 1 ? "try" : "tries"} left.`
-    : "That code is not right. Ask for a new one.";
+/**
+ * ONE message for every way a code can fail.
+ *
+ * Wrong, expired, spent, burned by too many guesses and never issued all
+ * read the same, because they are not the same to the server: an address
+ * nobody invited has no code at all, and a message that says "no code is
+ * waiting" for it and "that is not right, 3 tries left" for a real one is
+ * a way to find out who has an account. The reason still goes to the
+ * audit trail, where it belongs.
+ */
+export function codeMessage(_reason: string, _left: number): string {
+  return "That code is not right or has expired. Ask for a new one.";
 }
 
 /** Everything an admin needs to send an invite, used by the Users page. */

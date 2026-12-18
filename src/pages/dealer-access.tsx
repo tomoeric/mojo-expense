@@ -4,9 +4,9 @@ import { ArrowRight, Building2, Check, Loader2, Mail, ShieldCheck } from "lucide
 /**
  * The dealer door: the three screens somebody sees before they are signed in.
  *
- *   Ask for a link   — one field, and the same answer every time.
- *   Set up account   — after an invite link, with the emailed code.
- *   Enter code       — after a login link opened on another device.
+ *   Ask for a code   — one field, and the same answer every time.
+ *   Enter code       — the six digits from the email, every sign-in.
+ *   Set up account   — after an invite link, first time only.
  *
  * Nothing here is told whether an address exists. The copy says "if that
  * address has access" and means it: the server behaves the same either
@@ -37,17 +37,16 @@ function Frame({ children }: { children: React.ReactNode }) {
  * Ask for a link
  * ------------------------------------------------------------------ */
 
-/** Why we are back at the sign-in screen, when a link brought us here. */
+/** Why we are back at the sign-in screen, when an old link brought us here. */
 const LINK_TROUBLE: Record<string, string> = {
-  used: "That link has already been used. Ask for a new one below.",
-  expired: "That link has expired. Ask for a new one below.",
-  unknown: "That link is not valid. Ask for a new one below.",
+  used: "That link has already been used. Enter your email below to get a sign-in code.",
+  expired: "Sign-in now uses a code, not a link. Enter your email below to get one.",
+  unknown: "That link is not valid. Enter your email below to get a sign-in code.",
   inactive: "That account is not active. Ask your MOJO contact.",
 };
 
 export function DealerSignIn() {
   const [email, setEmail] = useState("");
-  const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const trouble = LINK_TROUBLE[new URLSearchParams(
@@ -64,7 +63,8 @@ export function DealerSignIn() {
       });
       const body = await res.json();
       if (!res.ok) { setError(body.error ?? "Something went wrong."); return; }
-      setSent(true);
+      // Same answer for everybody, so the same next screen for everybody.
+      window.location.hash = "/verify";
     } catch {
       setError("Could not reach the server. Try again.");
     } finally {
@@ -74,31 +74,13 @@ export function DealerSignIn() {
 
   return (
     <Frame>
-      {trouble && !sent && (
+      {trouble && (
         <p className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-900 dark:text-amber-200">
           {trouble}
         </p>
       )}
 
-      {sent ? (
-        <div className={card}>
-          <p className="flex items-center gap-2 text-sm font-semibold">
-            <Mail className="h-4 w-4 shrink-0" />
-            Check your email
-          </p>
-          <p className="mt-2 text-sm text-muted-foreground">
-            If {email} has access, a sign-in link is on its way. It works once and
-            expires in 15 minutes.
-          </p>
-          <button
-            type="button"
-            onClick={() => setSent(false)}
-            className="mt-4 text-sm text-sky-600 hover:underline"
-          >
-            Use a different address
-          </button>
-        </div>
-      ) : (
+      {(
         <form
           className={card}
           onSubmit={(e) => { e.preventDefault(); void ask(); }}
@@ -119,14 +101,14 @@ export function DealerSignIn() {
           {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
           <button type="submit" disabled={busy || email.trim() === ""} className={`${primary} mt-4`}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
-            {busy ? "Sending…" : "Email me a sign-in link"}
+            {busy ? "Sending…" : "Email me a sign-in code"}
           </button>
           {/* Said plainly, because somebody who was never invited will
               otherwise keep trying and assume the app is broken. */}
           <p className="mt-4 flex items-start gap-1.5 text-xs text-muted-foreground">
             <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             Access is by invitation. If MOJO has not set up an account for your address,
-            no link will arrive — ask your MOJO contact.
+            no code will arrive. Ask your MOJO contact.
           </p>
         </form>
       )}
@@ -209,40 +191,10 @@ function useContinue(): {
   return { go, busy, done, error, needsCode };
 }
 
-/** A login link, waiting to be spent. */
+/** Sign-in links are retired. An old bookmark of this screen goes to the code door. */
 export function DealerContinue() {
-  const { pending, loading } = usePending();
-  const { go, busy, error, needsCode, done } = useContinue();
-
-  useEffect(() => {
-    if (done && needsCode) window.location.hash = "/verify";
-  }, [done, needsCode]);
-
-  if (loading) return <Frame><p className="text-center text-sm text-muted-foreground">Loading…</p></Frame>;
-  if (!pending?.email || pending.kind !== "login") return <Expired />;
-
-  return (
-    <Frame>
-      <div className={card}>
-        <p className="text-sm font-semibold">Sign in to Dutch Miller</p>
-        <p className="mt-1 mb-4 text-sm text-muted-foreground">
-          As <strong className="text-foreground">{pending.email}</strong>.
-        </p>
-        {error && <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>}
-        <button type="button" disabled={busy} onClick={go} className={primary}>
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowRight className="h-4 w-4" />}
-          {busy ? "Signing in…" : "Continue"}
-        </button>
-        {/* Worth a line: otherwise an extra button on a link that used to
-            just work looks like something went wrong. */}
-        <p className="mt-4 text-xs text-muted-foreground">
-          This press is what uses the link — until then it stays unused, so a mail scanner
-          opening it on the way to you cannot spend it. On a new device you will be asked
-          for the code from the same email.
-        </p>
-      </div>
-    </Frame>
-  );
+  useEffect(() => { window.location.hash = "/signin"; }, []);
+  return <Frame><p className="text-center text-sm text-muted-foreground">Loading…</p></Frame>;
 }
 
 export function DealerWelcome() {
@@ -361,6 +313,7 @@ export function DealerVerify() {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resent, setResent] = useState(false);
 
   if (loading) return <Frame><p className="text-center text-sm text-muted-foreground">Loading…</p></Frame>;
   if (!pending?.email || pending.kind !== "login") return <Expired />;
@@ -387,20 +340,22 @@ export function DealerVerify() {
   return (
     <Frame>
       <form className={card} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-        <p className="text-sm font-semibold">One more step</p>
-        {/* Worth explaining: otherwise being asked for a code only on the
-            phone looks like a glitch rather than the point. */}
-        {/* Said plainly, or being asked for a code on some visits and not
-            others looks like a glitch rather than the design. */}
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <Mail className="h-4 w-4 shrink-0" />
+          Check your email
+        </p>
+        {/* Neutral on purpose: the same words whether or not the address has
+            access, or this screen becomes a way to find out who does. */}
         <p className="mt-1 mb-4 text-sm text-muted-foreground">
-          This is a new device, so enter the code from the same email to finish signing in
-          as <strong className="text-foreground">{pending.email}</strong>. We will remember
-          this browser for two weeks and not ask again until then.
+          If <strong className="text-foreground">{pending.email}</strong> has access, a
+          6-digit code is on its way. Enter it to sign in. It works once and expires in
+          15 minutes.
         </p>
         <input
           autoFocus
           inputMode="numeric"
           autoComplete="one-time-code"
+          aria-label="6-digit code"
           value={code}
           onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
           placeholder="000000"
@@ -411,6 +366,13 @@ export function DealerVerify() {
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
           {busy ? "Checking…" : "Sign in"}
         </button>
+        <ResendCode done={resent} onDone={() => setResent(true)} />
+        {/* For the person who mistyped their address, who is told nothing. */}
+        <p className="mt-3 text-xs text-muted-foreground">
+          No code after a few minutes?  Check the spelling of your address, or contact your
+          MOJO contact.{" "}
+          <a href="/#/signin" className="text-sky-600 hover:underline">Use a different address</a>
+        </p>
       </form>
     </Frame>
   );
@@ -418,20 +380,28 @@ export function DealerVerify() {
 
 function ResendCode({ onDone, done }: { onDone: () => void; done: boolean }) {
   const [busy, setBusy] = useState(false);
+  // The wait is on this side only. The server holds back a second code
+  // silently, because telling it apart would say whether the address exists.
+  const [wait, setWait] = useState(30);
+  useEffect(() => {
+    if (wait <= 0) return;
+    const t = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [wait]);
   return (
-    <p className="mt-2 text-xs text-muted-foreground">
-      {done ? "A new code is on its way." : (
+    <p className="mt-3 text-xs text-muted-foreground">
+      {done && wait > 0 ? "A new code is on its way." : (
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || wait > 0}
           onClick={() => {
             setBusy(true);
             void fetch("/api/dm-auth/resend-code", { method: "POST" })
-              .then(onDone).finally(() => setBusy(false));
+              .then(() => { onDone(); setWait(30); }).finally(() => setBusy(false));
           }}
           className="text-sky-600 hover:underline disabled:opacity-50"
         >
-          {busy ? "Sending…" : "Send me a new code"}
+          {busy ? "Sending…" : wait > 0 ? `Send a new code in ${wait}s` : "Send me a new code"}
         </button>
       )}
     </p>
@@ -442,10 +412,10 @@ function Expired() {
   return (
     <Frame>
       <div className={card}>
-        <p className="text-sm font-semibold">That link is no longer valid</p>
+        <p className="text-sm font-semibold">That sign-in has expired</p>
         <p className="mt-1 text-sm text-muted-foreground">
-          Links work once and expire. Ask for a new one, or speak to your MOJO contact
-          if you have not been set up yet.
+          Start again to get a new code, or speak to your MOJO contact if you have not
+          been set up yet.
         </p>
         <a href="/#/signin" className={`${primary} mt-4`}>Back to sign in</a>
       </div>

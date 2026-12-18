@@ -5,7 +5,7 @@
  * desktop and a phone width, and checks: the card and the MOJO Car Wash
  * Partners wording render, Mission Control's tagline is NOT there, every
  * image loads, no console errors, and "Sign in with email" actually switches
- * to the dealer email-link page (it used to change the URL and do nothing).
+ * to the dealer code page, and the code screens behave (it used to change the URL and do nothing).
  *
  * Needs `pnpm run build` first, DATABASE_URL and SESSION_SECRET.
  */
@@ -40,10 +40,11 @@ async function main() {
     for (const [w, h] of [[1568, 900], [420, 900]] as const) {
       const page = await browser.newPage({ viewport: { width: w, height: h } });
       const errs: string[] = [];
-      page.on("console", (m) => { if (m.type() === "error" && !/fonts\.g/.test(m.text())) errs.push(m.text()); });
+      page.on("console", (m) => { if (m.type() === "error" && !/fonts\.g|status of 400/.test(m.text())) errs.push(m.text()); });
       page.on("pageerror", (e) => errs.push(String(e)));
       const bad: string[] = [];
-      page.on("response", (r) => { if (r.url().startsWith(base) && r.status() >= 400) bad.push(`${r.status()} ${r.url()}`); });
+      page.on("response", (r) => { // The wrong code typed on purpose is a 400, and is the point.
+        if (r.url().startsWith(base) && r.status() >= 400 && !r.url().endsWith("/api/dm-auth/verify")) bad.push(`${r.status()} ${r.url()}`); });
 
       await page.goto(`${base}/`, { waitUntil: "networkidle" });
       await page.getByText("Sign in to your account").waitFor();
@@ -65,6 +66,43 @@ async function main() {
         check(page.url().endsWith("#/signin"), "email link goes to #/signin");
         check(await page.getByText("Sign in to your account").count() === 0, "email link actually switches the page");
         await page.screenshot({ path: "/tmp/signin-email.png" });
+
+        // The code door: email, then six digits. A made-up address on
+        // purpose, so nothing is mailed and the screens are what they are
+        // for everybody.
+        check(await page.getByRole("button", { name: "Email me a sign-in code" }).isDisabled(),
+          "code door: button waits for an address");
+        await page.getByLabel("Work email").fill("nobody-here@example.invalid");
+        await page.getByRole("button", { name: "Email me a sign-in code" }).click();
+        await page.getByText("Check your email").waitFor();
+        check(page.url().endsWith("#/verify"), "code door: goes on to #/verify");
+        check(await page.getByText(/6-digit code is on its way/).isVisible()
+          && await page.getByText("15 minutes").first().isVisible(),
+          "code door: neutral wording and the 15 minutes");
+        check(await page.getByText(/No code after a few minutes/).isVisible(),
+          "code door: help line for a mistyped address");
+        check(await page.getByRole("button", { name: /Send a new code in \d+s/ }).isDisabled(),
+          "code door: resend counts down before it can be pressed");
+        check(await page.getByRole("button", { name: "Sign in" }).isDisabled(),
+          "code door: Sign in waits for six digits");
+        await page.getByLabel("6-digit code").fill("12ab3456789");
+        check(await page.getByLabel("6-digit code").inputValue() === "123456",
+          "code door: only six digits are kept");
+        await page.getByRole("button", { name: "Sign in" }).click();
+        await page.getByRole("alert").waitFor();
+        check((await page.getByRole("alert").innerText()).includes("not right or has expired"),
+          "code door: a wrong code says so, in the one sentence");
+        check(!page.url().includes("#/signin?") && await page.getByText("Check your email").isVisible(),
+          "code door: stays on the code screen");
+        await page.screenshot({ path: "/tmp/signin-code.png" });
+        await page.context().clearCookies();
+        await page.goto(`${base}/#/verify`);
+        await page.reload({ waitUntil: "networkidle" });
+        await page.getByText("That sign-in has expired").waitFor();
+        check(true, "code door: no sign-in in progress shows the expired screen");
+        await page.goto(`${base}/#/continue`);
+        await page.waitForTimeout(600);
+        check(page.url().endsWith("#/signin"), "retired link screen goes to the code door");
       }
       check(errs.length === 0, `${w}px: no console errors ${errs.join(" | ")}`);
       check(bad.length === 0, `${w}px: no failed requests ${bad.join(" | ")}`);
