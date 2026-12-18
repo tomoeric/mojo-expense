@@ -8,8 +8,8 @@ import { BRAND_DOT_COLORS, SITE_DOTS } from "@/components/sign-in-sites";
  * floating droplets, MOJO FAMILY OF BRANDS headline and white card. What
  * differs is only what this app is — the pill and the corner say MOJO Car
  * Wash Partners — and the email door, which here is the invited dealer's
- * emailed link (#/signin), not a password form. There is no self-signup:
- * an address nobody invited gets no link.
+ * emailed code (#/signin), not a password form. There is no self-signup:
+ * an address nobody invited gets no code.
  */
 
 const NAVY = "#14102F";

@@ -262,7 +262,7 @@ deployment.
 ## The two doors (READ BEFORE TOUCHING ANY PERMISSION CHECK)
 
 - **MOJO staff sign in with Microsoft. Dealer staff are INVITED by an admin
-  and sign in with an emailed one-time link.** There is no self-signup
+  and sign in with a six-digit emailed CODE, every time.** There is no self-signup
   anywhere; `/api/dm-auth/request` sends nothing to an address no admin
   invited, and answers identically either way so it cannot be used to find
   out who has an account.
@@ -283,7 +283,38 @@ deployment.
   who could promote could promote themselves. The old "empty table makes
   everyone an admin" fallback is GONE; the pinned account admin does that job
   without leaving the door open.
-- **A LINK IS NEVER SPENT BY A GET.** Mail providers fetch the URLs in
+- **DEALER SIGN-IN IS CODE-ONLY (owner, 2026-12-18).** Enter the address, get a
+  6-digit code at THAT address, type it. 15 minutes, five guesses per code
+  (then the code is burned), and the per-address lockout still applies.
+  There is no sign-in link and **no trusted-browser skip**: the old "first
+  sign-in from a browser asks for a code, then 14 days of trust" is gone, and
+  `/verify` no longer calls `rememberDevice` (it is deleted). `devices.ts` and
+  `dm_trusted_devices` remain only so admins can still list and revoke what
+  exists; nothing reads trust to skip a code. Do not bring the skip back
+  without asking: a remembered browser is a code nobody was asked for.
+  - **`sendLoginCodeIfAllowed` is the ONLY place a login code is issued**, used
+    by `/request` and `/resend-code`, so neither can mail an address the other
+    would refuse. Only an ACTIVE `link`-door account that is not a pinned super
+    admin gets one. Invited-not-yet-set-up gets its invite link, disabled and
+    unknown and Microsoft-door addresses get nothing.
+  - **Everything the caller can see is identical for every address**: `/request`
+    answers `{sent:true}` AND sets the pending cookie for known and unknown
+    alike, so the next screen is the same; every failed code reads the same
+    sentence (`codeMessage` ignores the reason, which still goes to the audit
+    `detail`), and a resend answers ok whether or not anything was mailed. The
+    30 second resend cooldown (`codeSentRecently`) is silent on the server and
+    shown as a countdown on the client only, because a visible server cooldown
+    would say whether the address has a code. The owner chose this over an
+    explicit "that email is not on file" message (2026-12-18): that message
+    lets anybody enumerate dealer contacts. The code screen carries a help line
+    instead ("No code after a few minutes? Check the spelling...").
+  - **The invite LINK survives for first-time setup only** (3 days, never
+    asks for a code). An old sign-in link redirects to `#/signin?link=expired`
+    and `/continue` refuses any non-invite pending sign-in.
+  - Tests: `scripts/test-code-signin.ts` (HTTP, mail captured at the Graph
+    boundary) covers the above, including that a trusted-device cookie does not
+    skip the code and that a real and a made-up address fail identically.
+- **A LINK IS NEVER SPENT BY A GET** (still true for invites). Mail providers fetch the URLs in
   incoming messages to scan them, so a redeem-on-GET burned invites on
   delivery — reported from the real world within a day of shipping.
   `GET /redeem` only PEEKS (`peekToken`), parks the token in the signed
@@ -294,21 +325,13 @@ deployment.
   address already proves the inbox; a code to the same inbox proves it
   twice. The invite link is therefore the only credential in that flow,
   so it lives 3 days rather than 7.
-- **First sign-in from a browser DOES ask for a code, then that browser
-  is trusted for 14 days** (`devices.ts`). Trust is a row, not just a
-  cookie, so revoking sessions or disabling an account clears it —
-  otherwise "signed out everywhere" leaves every machine able to walk
-  back in with no code. Trust is checked against the device secret AND
-  the address, or one person's trust on a shared machine carries the
-  next person past the code.
 - **Nothing is stored in the clear.** `dm_login_tokens` and
-  `dm_verify_codes` hold SHA-256 only. Links are single-use (conditional
-  `UPDATE`, same trick as the RFID claim), asking again kills the previous
-  one, 15 min for a login and 7 days for an invite. A login link is softly
-  bound to the browser that asked: opened elsewhere it also wants the
-  six-digit code, which is what makes a leaked URL on its own worthless.
-  An invite cannot be browser-bound (an admin asks, somebody else opens),
-  so it ALWAYS requires the code — which is also how the address is verified.
+  `dm_verify_codes` hold SHA-256 only. Invite links are single-use (conditional
+  `UPDATE`, same trick as the RFID claim) and asking again kills the previous
+  one; codes last 15 minutes and asking again replaces the previous one. An
+  invite cannot be browser-bound (an admin asks, somebody else opens), which
+  is why it is only good for setting an account up and is itself the proof of
+  the inbox.
 - **Sessions are revocable** despite being stateless cookies: each link
   session carries `dm_users.session_epoch` from when it was minted, and
   disabling or revoking raises it. Checked in `authMiddleware`, cached 10s;
@@ -455,8 +478,8 @@ deployment.
   `scripts/test-notify.ts` (recipient parsing, the three empty-list gates,
   and what the message carries) and `scripts/test-roles.ts` (built-ins,
   renaming keeps holders, a held role cannot be deleted).
-- **Still one factor.** The link and the code both land in the same inbox,
-  so this is possession-of-email, not MFA. The onboarding form collects a
+- **Still one factor.** The code lands in the same inbox the invite did, so
+  this is possession-of-email, not MFA. The onboarding form collects a
   contact number precisely so a real second factor (an SMS code at sign-in)
   can be added without another migration.
 

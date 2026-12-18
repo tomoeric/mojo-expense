@@ -230,6 +230,16 @@ export async function issueCode(email: string): Promise<string> {
   return code;
 }
 
+/** Whether a code went to this address in the last few seconds. */
+export async function codeSentRecently(email: string, seconds: number): Promise<boolean> {
+  await ensure();
+  const { rows } = await db().query(
+    `SELECT 1 FROM dm_verify_codes
+      WHERE email = $1 AND sent_at > now() - ($2 || ' seconds')::interval`,
+    [clean(email), String(seconds)]);
+  return rows.length > 0;
+}
+
 export type CodeCheck =
   | { ok: true }
   | { ok: false; reason: "none" | "expired" | "wrong" | "too-many"; attemptsLeft: number };
