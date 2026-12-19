@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SignInBackdrop, SignInCard, SignInCardHeading, SIGN_IN_GREEN, SIGN_IN_NAVY, SignIn } from "@/components/sign-in";
 import { ArrowRight, Building2, Check, Loader2, Mail, ShieldCheck } from "lucide-react";
 
 /**
@@ -14,22 +15,22 @@ import { ArrowRight, Building2, Check, Loader2, Mail, ShieldCheck } from "lucide
  * find out who has an account.
  */
 
-const card = "w-full max-w-sm rounded-xl border border-border bg-card p-6 text-left";
+const card = "w-full text-left";
 const input = "w-full rounded-md border border-border bg-background px-3 py-2 text-sm";
-const primary = "inline-flex w-full items-center justify-center gap-2 rounded-md "
-  + "bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50";
+const primary = "inline-flex h-12 w-full items-center justify-center gap-2 rounded-full "
+  + "text-sm font-bold disabled:opacity-50";
+const primaryStyle = { backgroundColor: SIGN_IN_GREEN, color: SIGN_IN_NAVY };
 
 function Frame({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid min-h-screen place-items-center px-5 py-10">
-      <div className="w-full max-w-sm">
-        <div className="mb-6 text-center">
-          <h1 className="text-xl font-extrabold tracking-tight">Dutch Miller</h1>
-          <p className="mt-1 text-sm text-muted-foreground">Member portal · MOJO Car Wash</p>
-        </div>
-        {children}
+    <SignInBackdrop>
+      <div className="relative z-10 grid place-items-center px-5 pb-16 pt-6">
+        <SignInCard>
+          <SignInCardHeading sub="Member sign-in" />
+          {children}
+        </SignInCard>
       </div>
-    </div>
+    </SignInBackdrop>
   );
 }
 
@@ -37,88 +38,13 @@ function Frame({ children }: { children: React.ReactNode }) {
  * Ask for a link
  * ------------------------------------------------------------------ */
 
-/** Why we are back at the sign-in screen, when an old link brought us here. */
-const LINK_TROUBLE: Record<string, string> = {
-  used: "That link has already been used. Enter your email below to get a sign-in code.",
-  expired: "Sign-in now uses a code, not a link. Enter your email below to get one.",
-  unknown: "That link is not valid. Enter your email below to get a sign-in code.",
-  inactive: "That account is not active. Ask your MOJO contact.",
-};
-
+/**
+ * The email door is the SAME page as the Microsoft one, like Mission Control's
+ * email field under its Microsoft button, so `#/signin` (an old bookmark, or
+ * a retired link redirecting here) simply shows it.
+ */
 export function DealerSignIn() {
-  const [email, setEmail] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const trouble = LINK_TROUBLE[new URLSearchParams(
-    window.location.hash.split("?")[1] ?? "").get("link") ?? ""] ?? "";
-
-  const ask = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const res = await fetch("/api/dm-auth/request", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email }),
-      });
-      const body = await res.json();
-      if (!res.ok) { setError(body.error ?? "Something went wrong."); return; }
-      // Same answer for everybody, so the same next screen for everybody.
-      window.location.hash = "/verify";
-    } catch {
-      setError("Could not reach the server. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Frame>
-      {trouble && (
-        <p className="mb-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-900 dark:text-amber-200">
-          {trouble}
-        </p>
-      )}
-
-      {(
-        <form
-          className={card}
-          onSubmit={(e) => { e.preventDefault(); void ask(); }}
-        >
-          <label htmlFor="dealer-email" className="mb-1 block text-xs text-muted-foreground">
-            Work email
-          </label>
-          <input
-            id="dealer-email"
-            type="email"
-            autoFocus
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@dealership.com"
-            className={input}
-          />
-          {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
-          <button type="submit" disabled={busy || email.trim() === ""} className={`${primary} mt-4`}>
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
-            {busy ? "Sending…" : "Email me a sign-in code"}
-          </button>
-          {/* Said plainly, because somebody who was never invited will
-              otherwise keep trying and assume the app is broken. */}
-          <p className="mt-4 flex items-start gap-1.5 text-xs text-muted-foreground">
-            <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            Access is by invitation. If MOJO has not set up an account for your address,
-            no code will arrive. Ask your MOJO contact.
-          </p>
-        </form>
-      )}
-
-      <p className="mt-5 text-center text-xs text-muted-foreground">
-        MOJO staff: <a href="/api/login" className="text-sky-600 hover:underline">
-          sign in with Microsoft</a>
-      </p>
-    </Frame>
-  );
+  return <SignIn authConfigured />;
 }
 
 /* ------------------------------------------------------------------ *
@@ -225,7 +151,7 @@ export function DealerWelcome() {
             your inbox.
           </p>
           {startError && <p role="alert" className="mb-3 text-sm text-red-600">{startError}</p>}
-          <button type="button" disabled={starting} onClick={go} className={primary}>
+          <button type="button" disabled={starting} onClick={go} className={primary} style={primaryStyle}>
             {starting
               ? <Loader2 className="h-4 w-4 animate-spin" />
               : <ArrowRight className="h-4 w-4" />}
@@ -295,7 +221,7 @@ export function DealerWelcome() {
 
         {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
 
-        <button type="submit" disabled={busy} className={`${primary} mt-4`}>
+        <button type="submit" disabled={busy} className={`${primary} mt-4`} style={primaryStyle}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
           {busy ? "Setting up…" : "Finish and sign in"}
         </button>
@@ -362,7 +288,7 @@ export function DealerVerify() {
           className={`${input} font-mono text-lg tracking-[.3em]`}
         />
         {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
-        <button type="submit" disabled={busy || code.length < 6} className={`${primary} mt-4`}>
+        <button type="submit" disabled={busy || code.length < 6} className={`${primary} mt-4`} style={primaryStyle}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
           {busy ? "Checking…" : "Sign in"}
         </button>
@@ -417,7 +343,7 @@ function Expired() {
           Start again to get a new code, or speak to your MOJO contact if you have not
           been set up yet.
         </p>
-        <a href="/#/signin" className={`${primary} mt-4`}>Back to sign in</a>
+        <a href="/#/signin" className={`${primary} mt-4`} style={primaryStyle}>Back to sign in</a>
       </div>
     </Frame>
   );
