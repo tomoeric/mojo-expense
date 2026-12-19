@@ -2404,6 +2404,36 @@ Two separate things, and confusing them cost a queue full of failures.
 - `pnpm run typecheck` and `pnpm run build` from the root. Verification scripts
   live in `scripts/` and run with `pnpm exec tsx`.
 
+## How the built app is served (audit, 2026-12-19)
+
+- **Compression is ours to do.** The platform proxy does not compress, and the
+  546 KB bundle was going out at full size with `max-age=0`. `compression()` sits
+  right after the security headers. The live-update stream sets
+  `cache-control: no-transform`, which that middleware honours; never remove
+  that header or the stream is buffered and live updates silently stop.
+- **Hashed files are immutable, `index.html` is not.** Anything under
+  `/assets/` is cached for a year; everything else is `no-cache`. A file that is
+  not content-hashed must never be put under `assets/`.
+- **The signed-in app is lazy-loaded** (`DutchMillerApp` in `App.tsx`), so a
+  signed-out visitor downloads only the sign-in code (about 77 KB gzipped, down
+  from about 145 KB, and nothing uncompressed any more). Keep new heavy imports
+  out of `App.tsx`, `sign-in.tsx` and `dealer-access.tsx` or that win is lost.
+- **`purgeOldTokens` is called at boot and daily** (it was never called before).
+  `dm_audit` is append-only and has no retention, deliberately; it is indexed,
+  and the table is small, but a retention policy is the owner's call.
+- **A rejected promise is logged, not fatal** (`unhandledRejection`); an uncaught
+  exception still exits so a clean process is started.
+- **Dependencies were scanned with `pnpm audit --prod`**: Express 5.2.1 carried
+  critical, high and moderate advisories in its own `proxy-addr`, `body-parser`
+  and `qs`; 5.3.0 clears all three. Re-run the scan on every deploy that touches
+  `package.json`.
+- Tests: `scripts/test-serving.ts` (needs a build and DATABASE_URL).
+- **NOT done:** this file still documents the removed Emburse product at length
+  (the code lives on the `archive/emburse` branch). It is about 2,900 lines of
+  rules for code that is no longer here; trimming it is a documentation job the
+  owner has not asked for. The first-party limits on sign-in (per-origin, in
+  memory) still read the first `X-Forwarded-For` hop, which a caller can set.
+
 ## Schema is owned by db-bootstrap, not migrations
 
 Tables and columns are created by idempotent `CREATE/ALTER … IF NOT EXISTS` in

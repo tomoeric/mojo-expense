@@ -1,5 +1,6 @@
 import express from "express";
 import cookieParser from "cookie-parser";
+import compression from "compression";
 import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -14,6 +15,7 @@ import { ensureSchema, isDbConfigured } from "./db.js";
 import { securityHeaders } from "./security-headers.js";
 import { doorLimit } from "./door-limit.js";
 import { startConcernAlerts } from "./dutch-miller/concern-alerts.js";
+import { purgeOldTokens } from "./dutch-miller/invites.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -22,6 +24,11 @@ app.disable("x-powered-by");
 // Browser-side defences. Production only: Vite's dev server needs inline
 // script and a hot-reload socket that this policy would refuse.
 if (env.isProd) app.use(securityHeaders);
+// Gzip/brotli-less compression for text. The platform proxy does not do it
+// for us (the 546 KB bundle went out at full size), and the dealer on a
+// phone is the one who pays. The live-update stream sets `no-transform`,
+// which this middleware honours, so it is never buffered.
+app.use(compression());
 // JSON parsing must not touch the two raw-body uploads: an RFID file and a
 // proof-of-business document are not JSON, and the raw parser downstream
 // needs the body untouched.
@@ -57,7 +64,18 @@ app.use("/api", (_req, res) => {
 if (env.isProd) {
   // The bundled server sits in dist/, next to the Vite output in dist/public.
   const staticDir = path.resolve(here, "public");
-  app.use(express.static(staticDir));
+  // Built files carry a content hash in their name, so a given URL never
+  // changes and can be kept for a year. index.html is the one file that
+  // points at them and must be re-checked every time.
+  app.use(express.static(staticDir, {
+    setHeaders(res, file) {
+      if (file.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      } else {
+        res.setHeader("Cache-Control", "no-cache");
+      }
+    },
+  }));
   app.get("*splat", (_req, res) => res.sendFile(path.join(staticDir, "index.html")));
 } else {
   // One process, one port in dev: Vite runs as Express middleware so the API
@@ -79,6 +97,15 @@ if (env.isProd) {
   });
 }
 
+// A stray rejected promise would otherwise take the whole process down, and
+// with it the in-memory live-update connections and rate-limit counters.
+// Log it and carry on; nothing here is safe to continue after a genuinely
+// corrupt state, which is what an uncaught EXCEPTION means, so that one
+// still exits and lets the platform restart a clean process.
+process.on("unhandledRejection", (reason) => {
+  console.error("unhandled rejection:", reason);
+});
+
 // 0.0.0.0 so Replit's router can reach the process.
 app.listen(env.port, "0.0.0.0", () => {
   console.log(`MOJO Partners listening on :${env.port} (${env.isProd ? "production" : "development"})`);
@@ -97,6 +124,12 @@ app.listen(env.port, "0.0.0.0", () => {
         // Emails the administrators when a security concern appears,
         // because nobody watches the Security page around the clock.
         startConcernAlerts();
+        // Spent and expired sign-in links were never swept, so the table
+        // only ever grew. Once at boot and then daily; failures are logged
+        // and never stop anything.
+        const sweep = () => void purgeOldTokens().catch((e: unknown) => console.error("token sweep failed:", e));
+        sweep();
+        setInterval(sweep, 24 * 60 * 60 * 1000).unref();
       })
       .catch((err: unknown) => console.error("schema bootstrap failed:", err));
   } else {
