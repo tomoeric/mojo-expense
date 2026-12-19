@@ -86,7 +86,7 @@ export function doorLimit(req: Request, res: Response, next: NextFunction): void
 
   const meta = requestMeta(req as never);
   const ip = meta.ip || "unknown";
-  const asking = req.method === "POST" && req.path === "/request";
+  const asking = req.method === "POST" && (req.path === "/login" || req.path === "/forgot");
 
   const checks: { name: string; take: Take; max: number }[] = [
     { name: "door", take: anyCall.take(ip), max: DOOR_LIMITS.perOrigin },

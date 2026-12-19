@@ -157,33 +157,37 @@ export const SIGN_IN_NAVY = NAVY;
 
 /**
  * The invited dealer's door, on the same card as Microsoft, like Mission
- * Control's email field. There is no password in this app, so there is no
- * "forgot password": a code is emailed every time, and the line beside the
- * label says so. Same answer for every address (the next screen is the same
- * whether or not the address has access).
+ * Control's email and password fields. Sign-in is a password AND a code we
+ * email, so this screen is only step one: a right password sends the code
+ * and moves on to #/verify. A wrong one gets one message that does not say
+ * which half was wrong, or whether the address exists.
  */
-function EmailCodeForm() {
+function PasswordForm() {
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const link = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("link");
-  const trouble = link === "used" ? "That link has already been used. Get a sign-in code below."
-    : link === "expired" ? "Sign-in now uses a code, not a link. Get one below."
-    : link === "unknown" ? "That link is not valid. Get a sign-in code below."
+  const params = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
+  const link = params.get("link");
+  const notice = params.get("reset") === "1" ? "Password updated. Sign in with your new password."
+    : link === "used" ? "That link has already been used. Sign in below."
+    : link === "expired" ? "Sign-in no longer uses a link. Sign in below."
+    : link === "unknown" ? "That link is not valid. Sign in below."
     : link === "inactive" ? "That account is not active. Ask your MOJO contact."
     : "";
 
-  const ask = async () => {
+  const submit = async () => {
     setBusy(true);
     setError("");
     try {
-      const res = await fetch("/api/dm-auth/request", {
+      const res = await fetch("/api/dm-auth/login", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, password }),
       });
       const body = await res.json();
       if (!res.ok) { setError(body.error ?? "Something went wrong."); return; }
+      setPassword("");
       window.location.hash = "/verify";
     } catch {
       setError("Could not reach the server. Try again.");
@@ -192,34 +196,45 @@ function EmailCodeForm() {
     }
   };
 
+  const field = "h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none "
+    + "focus:border-[#2AF556] focus:ring-2 focus:ring-[#2AF556]/30";
+  const label = "text-[11px] font-semibold uppercase tracking-wider text-slate-500";
+
   return (
-    <form onSubmit={(e) => { e.preventDefault(); void ask(); }} className="text-left">
-      {trouble && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{trouble}</p>}
-      <div className="mb-1 flex items-baseline justify-between">
-        <label htmlFor="dm-email" className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-          Email
-        </label>
-        <span className="text-[11px] text-slate-400">No password. We email a code.</span>
-      </div>
+    <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="text-left">
+      {notice && <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{notice}</p>}
+      <label htmlFor="dm-email" className={`${label} mb-1 block`}>Email</label>
       <input
         id="dm-email"
         type="email"
-        autoComplete="email"
+        autoComplete="username"
         value={email}
         onChange={(e) => setEmail(e.target.value)}
         placeholder="you@dealership.com"
-        className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#2AF556] focus:ring-2 focus:ring-[#2AF556]/30"
+        className={field}
+      />
+      <div className="mb-1 mt-3 flex items-baseline justify-between">
+        <label htmlFor="dm-password" className={label}>Password</label>
+        <a href="/#/forgot" className="text-[11px] text-slate-500 hover:text-slate-800">Forgot password?</a>
+      </div>
+      <input
+        id="dm-password"
+        type="password"
+        autoComplete="current-password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        className={field}
       />
       {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
       <button
         type="submit"
-        disabled={busy || !email.includes("@")}
-        className="mt-3 inline-flex h-12 w-full items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-sm font-bold text-slate-800 transition-colors hover:bg-white disabled:opacity-50"
+        disabled={busy || !email.includes("@") || password === ""}
+        className="mt-4 inline-flex h-12 w-full items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-sm font-bold text-slate-800 transition-colors hover:bg-white disabled:opacity-50"
       >
-        {busy ? "Sending…" : "Email me a sign-in code"}
+        {busy ? "Checking…" : "Sign In"}
       </button>
       <p className="mt-4 text-center text-[11px] text-slate-400">
-        Trouble signing in? Access is by invitation. Ask your MOJO contact.
+        After your password we email you a sign-in code.
       </p>
     </form>
   );
@@ -303,7 +318,7 @@ export function SignIn({ authConfigured }: { authConfigured: boolean }) {
               or invited dealer
               <span className="h-px flex-1 bg-slate-200" />
             </div>
-            <EmailCodeForm />
+            <PasswordForm />
           </SignInCard>
         </div>
       </div>

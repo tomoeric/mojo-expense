@@ -188,12 +188,11 @@ deployment.
   Outfit come from Google Fonts in `index.html`, and only this page names them.
 - **What differs from Mission Control is deliberate**: the pill and the
   top-right say MOJO Car Wash Partners, the tagline and the "18 brands · 155
-  sites" caption are gone (owner's call), and **the email door is the invited
-  dealer's emailed CODE, on the same card under the Microsoft button** (like
-  Mission Control's email field) — never a password form: this app has no
-  passwords, so there is deliberately no "forgot password" (the card says "No
-  password. We email a code."). Don't copy Mission Control's email/password
-  form across. `#/signin` still works and just shows this same page.
+  sites" caption are gone (owner's call), and **the dealer door is an email and
+  PASSWORD on the same card under the Microsoft button** (like Mission
+  Control's), with "Forgot password?" beside the label; a right password
+  then asks for an emailed code on `#/verify`. `#/signin` still works and just
+  shows this same page.
 - **One look for every signed-out screen**: `SignInBackdrop`, `SignInCard` and
   `SignInCardHeading` in `sign-in.tsx` are shared by the Microsoft page and the
   dealer's code and set-up screens (`dealer-access.tsx`), so a new signed-out
@@ -243,10 +242,10 @@ Emburse was removed from this deployment (its code and its notes live on the
 ## The two doors (READ BEFORE TOUCHING ANY PERMISSION CHECK)
 
 - **MOJO staff sign in with Microsoft. Dealer staff are INVITED by an admin
-  and sign in with a six-digit emailed CODE, every time.** There is no self-signup
-  anywhere; `/api/dm-auth/request` sends nothing to an address no admin
-  invited, and answers identically either way so it cannot be used to find
-  out who has an account.
+  and sign in with a PASSWORD and a six-digit emailed CODE, every time.**
+  There is no self-signup anywhere; `/api/dm-auth/login` and `/forgot` send
+  nothing to an address no admin invited, and answer identically either way so
+  they cannot be used to find out who has an account.
 - **NEVER decide "is this one of ours" from the email address.** Once an
   admin can invite an outside address, somebody invited as
   `anything@mojocarwash.com` would inherit staff powers. The test is the
@@ -263,37 +262,52 @@ Emburse was removed from this deployment (its code and its notes live on the
   who could promote could promote themselves. The old "empty table makes
   everyone an admin" fallback is GONE; the pinned account admin does that job
   without leaving the door open.
-- **DEALER SIGN-IN IS CODE-ONLY (owner, 2026-12-18).** Enter the address, get a
-  6-digit code at THAT address, type it. 15 minutes, five guesses per code
-  (then the code is burned), and the per-address lockout still applies.
-  There is no sign-in link and **no trusted-browser skip**: the old "first
-  sign-in from a browser asks for a code, then 14 days of trust" is gone, and
-  `/verify` no longer calls `rememberDevice` (it is deleted). `devices.ts` and
-  `dm_trusted_devices` remain only so admins can still list and revoke what
-  exists; nothing reads trust to skip a code. Do not bring the skip back
-  without asking: a remembered browser is a code nobody was asked for.
-  - **`sendLoginCodeIfAllowed` is the ONLY place a login code is issued**, used
-    by `/request` and `/resend-code`, so neither can mail an address the other
-    would refuse. Only an ACTIVE `link`-door account that is not a pinned super
-    admin gets one. Invited-not-yet-set-up gets its invite link, disabled and
-    unknown and Microsoft-door addresses get nothing.
-  - **Everything the caller can see is identical for every address**: `/request`
-    answers `{sent:true}` AND sets the pending cookie for known and unknown
-    alike, so the next screen is the same; every failed code reads the same
-    sentence (`codeMessage` ignores the reason, which still goes to the audit
-    `detail`), and a resend answers ok whether or not anything was mailed. The
-    30 second resend cooldown (`codeSentRecently`) is silent on the server and
-    shown as a countdown on the client only, because a visible server cooldown
-    would say whether the address has a code. The owner chose this over an
-    explicit "that email is not on file" message (2026-12-18): that message
-    lets anybody enumerate dealer contacts. The code screen carries a help line
-    instead ("No code after a few minutes? Check the spelling...").
-  - **The invite LINK survives for first-time setup only** (3 days, never
-    asks for a code). An old sign-in link redirects to `#/signin?link=expired`
-    and `/continue` refuses any non-invite pending sign-in.
-  - Tests: `scripts/test-code-signin.ts` (HTTP, mail captured at the Graph
-    boundary) covers the above, including that a trusted-device cookie does not
-    skip the code and that a real and a made-up address fail identically.
+- **DEALER SIGN-IN IS A PASSWORD AND AN EMAILED CODE (owner, 2026-12-19).** It
+  was code-only for one day (2026-12-18) and the owner asked for two factors:
+  "the best security is the password and then a login code that goes to an
+  email". Do not drop either half without asking.
+  - **Step one, `POST /login`**: email and password. **One failure message for
+    every way it can go wrong** (wrong password, no password yet, invited,
+    disabled, staff, unknown), and an address with nothing to compare against
+    is checked against a throwaway hash so the TIME does not say either
+    (`dummyHash`, `password.ts`). Only a right password mails a code and parks
+    the sign-in in the signed `dm_pending` cookie (kind `login`), so `/verify`
+    cannot be reached without it. A wrong password is a `login.rejected`
+    (counts toward the lockout of 8 in 15 minutes, per address).
+  - **Step two, `POST /verify`**: the 6-digit code, 15 minutes, five guesses
+    (then the code is burned), uniform failure sentence (`codeMessage`).
+    **No trusted-browser skip** and nothing remembers a browser. A code has a
+    PURPOSE (`dm_verify_codes.purpose`, `login` or `reset`): a reset code
+    cannot finish a sign-in and a sign-in code cannot reset a password.
+  - **Passwords** (`password.ts`): salted scrypt, stored in
+    `dm_users.password_hash` which is deliberately NOT in `COLS` or the
+    `DmUser` shape, so nothing that serialises a user can carry it. 12 to 128
+    characters, judged on length, not recipes; common, repeated and
+    address-built ones refused. `setPassword` and `clearPassword` bump
+    `session_epoch` (every old session dies); the CALLER must `forgetEpoch`.
+  - **Setting one**: at invite setup (`/onboard`, password plus confirm), or
+    through **Forgot password** (`/forgot` then `/reset`): an emailed reset
+    code and a new password. The password is judged BEFORE the code is spent.
+    A reset signs nobody in. `/forgot` also IS how an active account that
+    predates passwords chooses its first one, and an invited-not-set-up
+    address is sent its invite again. Every well-formed address gets the same
+    answer and the same next screen.
+  - **Setup signs in without a code** (the invite link proved the inbox moments
+    ago); every sign-in after that takes password AND code.
+  - **Admins can require a new password** (Users, Manage, "Require a new
+    password", `POST /users/:email/password/clear`): clears it and signs the
+    person out; they choose another via Forgot password. Link-door accounts
+    only.
+  - **Resend** (`/resend-code`) works only from a sign-in that already passed
+    the password, with a silent 30 second cooldown.
+  - **The invite LINK survives for first-time setup only** (3 days). An old
+    sign-in link redirects to `#/signin?link=expired`.
+  - Audit: `password.set`, `password.reset`, `password.cleared`; never a
+    password, a hash or a code in `detail`.
+  - Tests: `scripts/test-password-signin.ts` (HTTP, mail captured at the Graph
+    boundary, 51 checks: hashing, the second factor cannot be skipped, uniform
+    failures, lockout, purpose-bound codes, reset, revocation, setup, admin
+    clear, trail).
 - **A LINK IS NEVER SPENT BY A GET** (still true for invites). Mail providers fetch the URLs in
   incoming messages to scan them, so a redeem-on-GET burned invites on
   delivery — reported from the real world within a day of shipping.
@@ -301,10 +315,10 @@ Emburse was removed from this deployment (its code and its notes live on the
   httpOnly pending cookie and shows a Continue button; `POST /continue`
   spends it. Never move redemption back onto a GET, and never send an
   email from one.
-- **Setting up asks for NO code.** Opening a one-time link emailed to the
-  address already proves the inbox; a code to the same inbox proves it
-  twice. The invite link is therefore the only credential in that flow,
-  so it lives 3 days rather than 7.
+- **Setting up asks for NO code** (it asks for a password to choose). Opening a
+  one-time link emailed to the address already proves the inbox; a code to the
+  same inbox proves it twice. The invite link is therefore the only credential
+  in that flow, so it lives 3 days rather than 7.
 - **Nothing is stored in the clear.** `dm_login_tokens` and
   `dm_verify_codes` hold SHA-256 only. Invite links are single-use (conditional
   `UPDATE`, same trick as the RFID claim) and asking again kills the previous
@@ -452,16 +466,18 @@ Emburse was removed from this deployment (its code and its notes live on the
   `dateStyle`/`timeStyle` — Intl THROWS when those are combined with
   `timeZoneName`, and in there the throw is swallowed, so every
   notification would silently become a `notify.failed` line.
-- Tests: `scripts/test-dealer-auth.ts` (links, codes, lockout),
+- Tests: `scripts/test-dealer-auth.ts` (invite links, codes, lockout),
   `scripts/test-dm-users.ts` (roles, invite states, revocation) and
   `scripts/test-view-as.ts` (who may view, and that no view can write) and
   `scripts/test-notify.ts` (recipient parsing, the three empty-list gates,
   and what the message carries) and `scripts/test-roles.ts` (built-ins,
   renaming keeps holders, a held role cannot be deleted).
-- **Still one factor.** The code lands in the same inbox the invite did, so
-  this is possession-of-email, not MFA. The onboarding form collects a
-  contact number precisely so a real second factor (an SMS code at sign-in)
-  can be added without another migration.
+- **Two factors, one weakness.** Password (known) plus emailed code
+  (possession of the inbox). The inbox is also how a password is reset, so
+  whoever controls a dealer's mailbox can reset their password AND read the
+  code: the second factor is only as strong as that mailbox. The onboarding
+  form collects a contact number so an SMS or authenticator step can be added
+  later without another migration.
 
 ## Inside Dutch Miller
 
@@ -1456,7 +1472,7 @@ front of the sign-in beyond the per-address lockout.
   When Turnstile is added it needs `https://challenges.cloudflare.com` in
   script-src and frame-src.
 - **`server/door-limit.ts` limits by origin, in memory.** Per 10 minutes: 40
-  calls of any kind and 10 link requests per origin, and 120 link requests
+  calls of any kind and 10 sign-in or reset requests per origin, and 120 of them
   platform-wide. `GET /config` is exempt. The first trip per window writes one
   `ratelimit.ip` event, not one per refusal. **The origin is the first
   X-Forwarded-For hop, which a caller can set**, so the per-origin limit stops
@@ -1479,7 +1495,8 @@ front of the sign-in beyond the per-address lockout.
 
 **Not done, deliberately:** Cloudflare and Turnstile (the owner is setting up
 the account); the lockout abuse where anyone can lock a vendor's address by
-requesting links for it (link requests count toward the lockout, unchanged);
+sending eight wrong passwords or reset requests for it (they count toward
+the lockout, as link requests always did; it clears itself after 15 minutes);
 Entra sign-in logs and the hosting firewall are still not connected to the
 Security page. `test-vehicles.ts` fails one check ("marked as cache rather than
 catalogue") with or without this change; vPIC is blocked in this container.

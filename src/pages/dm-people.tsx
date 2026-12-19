@@ -348,6 +348,16 @@ export function DmPeopleDialog({
                 onResend={() => act.mutate(
                   { url: `/api/dutch-miller/users/${encodeURIComponent(p.email)}/invite` },
                   { onSuccess: () => setNote(`Invitation re-sent to ${p.email}.`) })}
+                onClearPassword={() => {
+                  if (window.confirm(
+                    `Require ${p.email} to choose a new password?\n\n`
+                    + "Their current password stops working and they are signed out everywhere.",
+                  )) {
+                    act.mutate(
+                      { url: `/api/dutch-miller/users/${encodeURIComponent(p.email)}/password/clear` },
+                      { onSuccess: () => setNote(`${p.email} must choose a new password.`) });
+                  }
+                }}
                 onRemove={() => {
                   if (window.confirm(
                     `Remove ${p.email}?\n\n`
@@ -655,7 +665,7 @@ function InviteRow({
  */
 function ManageMenu({
   person, iAmSuper, busy, mailOff,
-  onEdit, onPartners, onViewAs, onHistory, onToggle, onResend, onRemove,
+  onEdit, onPartners, onViewAs, onHistory, onToggle, onResend, onClearPassword, onRemove,
 }: {
   person: Person;
   iAmSuper: boolean;
@@ -667,6 +677,7 @@ function ManageMenu({
   onHistory: () => void;
   onToggle: () => void;
   onResend: () => void;
+  onClearPassword: () => void;
   onRemove: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -734,6 +745,18 @@ function ManageMenu({
                 divide
               >
                 Resend invitation
+              </Item>
+            )}
+
+            {p.user?.authMethod === "link" && p.user.status === "active" && (
+              <Item
+                icon={<Send className="h-3.5 w-3.5" />}
+                onClick={pick(onClearPassword)}
+                disabled={busy}
+                note="Clears their password and signs them out. They choose a new one with Forgot password."
+                divide
+              >
+                Require a new password
               </Item>
             )}
 

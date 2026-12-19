@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS dm_verify_codes (
   attempts   integer     NOT NULL DEFAULT 0,
   sent_at    timestamptz NOT NULL DEFAULT now()
 );
+/** What a code is FOR, so a reset code can never finish a sign-in or the reverse. */
+ALTER TABLE dm_verify_codes ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT 'login';
 `;
 
 let ready: Promise<void> | null = null;
@@ -217,26 +219,30 @@ export async function purgeOldTokens(): Promise<number> {
  * uniform nor unpredictable — and predictable is the only property that
  * matters here.
  */
-export async function issueCode(email: string): Promise<string> {
+export type CodePurpose = "login" | "reset";
+
+export async function issueCode(email: string, purpose: CodePurpose = "login"): Promise<string> {
   await ensure();
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   await db().query(
-    `INSERT INTO dm_verify_codes (email, code_hash, expires_at, attempts, sent_at)
-          VALUES ($1, $2, now() + ($3 || ' minutes')::interval, 0, now())
+    `INSERT INTO dm_verify_codes (email, code_hash, expires_at, attempts, sent_at, purpose)
+          VALUES ($1, $2, now() + ($3 || ' minutes')::interval, 0, now(), $4)
      ON CONFLICT (email) DO UPDATE
         SET code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at,
-            attempts = 0, sent_at = now()`,
-    [clean(email), hash(code), String(CODE_TTL_MINUTES)]);
+            attempts = 0, sent_at = now(), purpose = EXCLUDED.purpose`,
+    [clean(email), hash(code), String(CODE_TTL_MINUTES), purpose]);
   return code;
 }
 
 /** Whether a code went to this address in the last few seconds. */
-export async function codeSentRecently(email: string, seconds: number): Promise<boolean> {
+export async function codeSentRecently(
+  email: string, seconds: number, purpose: CodePurpose = "login",
+): Promise<boolean> {
   await ensure();
   const { rows } = await db().query(
     `SELECT 1 FROM dm_verify_codes
-      WHERE email = $1 AND sent_at > now() - ($2 || ' seconds')::interval`,
-    [clean(email), String(seconds)]);
+      WHERE email = $1 AND purpose = $3 AND sent_at > now() - ($2 || ' seconds')::interval`,
+    [clean(email), String(seconds), purpose]);
   return rows.length > 0;
 }
 
@@ -253,13 +259,15 @@ export type CodeCheck =
  * one and carries on, while an attacker gets a handful of guesses at a
  * million-wide number and then a fresh one to start over on.
  */
-export async function verifyCode(email: string, code: string): Promise<CodeCheck> {
+export async function verifyCode(
+  email: string, code: string, purpose: CodePurpose = "login",
+): Promise<CodeCheck> {
   await ensure();
   const who = clean(email);
   const { rows } = await db().query<{ code_hash: string; attempts: number; expired: boolean }>(
     `UPDATE dm_verify_codes SET attempts = attempts + 1
-      WHERE email = $1
-    RETURNING code_hash, attempts, (expires_at <= now()) AS expired`, [who]);
+      WHERE email = $1 AND purpose = $2
+    RETURNING code_hash, attempts, (expires_at <= now()) AS expired`, [who, purpose]);
   const row = rows[0];
   if (!row) return { ok: false, reason: "none", attemptsLeft: 0 };
 
