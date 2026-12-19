@@ -156,6 +156,38 @@ export const SIGN_IN_NAVY = NAVY;
 
 
 /**
+ * The email door is folded away until asked for, like Mission Control: the
+ * Microsoft button leads and "Sign in with email" opens the form beneath it.
+ * It opens by itself when the page carries a notice for it (a password just
+ * reset, an old link), because hiding that message would hide the reason.
+ */
+function EmailDoor() {
+  const q = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
+  const [open, setOpen] = useState(q.has("reset") || q.has("link"));
+  return (
+    <div className="mt-4">
+      {open ? (
+        <>
+          <div className="mb-4 h-px bg-slate-200" />
+          <PasswordForm />
+        </>
+      ) : (
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            aria-expanded={false}
+            className="text-xs text-slate-500 hover:text-slate-800"
+          >
+            Sign in with email
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
  * The invited dealer's door, on the same card as Microsoft, like Mission
  * Control's email and password fields. Sign-in is a password AND a code we
  * email, so this screen is only step one: a right password sends the code
@@ -313,12 +345,7 @@ export function SignIn({ authConfigured }: { authConfigured: boolean }) {
                 </p>
               </div>
             )}
-            <div className="my-5 flex items-center gap-3 text-[11px] uppercase tracking-wider text-slate-400">
-              <span className="h-px flex-1 bg-slate-200" />
-              or invited dealer
-              <span className="h-px flex-1 bg-slate-200" />
-            </div>
-            <PasswordForm />
+            <EmailDoor />
           </SignInCard>
         </div>
       </div>

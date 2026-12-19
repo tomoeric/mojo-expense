@@ -4,7 +4,7 @@
  * Boots dist/server.js with sign-in configured, opens "/" signed out at a
  * desktop and a phone width, and checks: the card and the MOJO Car Wash
  * Partners wording render, Mission Control's tagline is NOT there, every
- * image loads, no console errors, and "Sign in with email" actually switches
+ * image loads, no console errors, and "Sign in with email" actually opens the folded form
  * to the dealer code page, and the code screens behave (it used to change the URL and do nothing).
  *
  * Needs `pnpm run build` first, DATABASE_URL and SESSION_SECRET.
@@ -58,7 +58,12 @@ async function main() {
       const href = await page.getByRole("link", { name: "Sign in with Microsoft" }).getAttribute("href");
       check(!!href && href.startsWith("/api/login?returnTo="), `${w}px: Microsoft button points at /api/login`);
       check(await page.$$eval("img", (is) => is.every((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 0)), `${w}px: every image loads`);
+      // Folded by default, like Mission Control: only the link shows.
+      check(await page.getByLabel("Email").count() === 0 && await page.getByLabel("Password").count() === 0, `${w}px: email form is folded away at first`);
       await page.screenshot({ path: `/tmp/signin-${w}.png`, fullPage: true });
+      await page.getByRole("button", { name: "Sign in with email" }).click();
+      await page.getByLabel("Email").waitFor();
+      check(await page.getByLabel("Password").isVisible() && await page.getByRole("button", { name: "Sign in with email" }).count() === 0, `${w}px: clicking Sign in with email opens the form`);
 
       if (w > 640) {
         // The email door is on the SAME card as Microsoft, like Mission
@@ -121,6 +126,8 @@ async function main() {
         check(true, "no reset in progress shows the expired screen");
         await page.goto(`${base}/#/continue`);
         await page.waitForTimeout(600);
+        const fold = page.getByRole("button", { name: "Sign in with email" });
+        if (await fold.count()) await fold.click();
         check(page.url().endsWith("#/signin") && await page.getByLabel("Password").isVisible(),
           "the retired link screen goes to the sign-in card");
       }

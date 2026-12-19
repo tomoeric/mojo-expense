@@ -190,7 +190,10 @@ deployment.
   top-right say MOJO Car Wash Partners, the tagline and the "18 brands · 155
   sites" caption are gone (owner's call), and **the dealer door is an email and
   PASSWORD on the same card under the Microsoft button** (like Mission
-  Control's), with "Forgot password?" beside the label; a right password
+  Control's), **folded away behind a "Sign in with email" link** until clicked
+  (`EmailDoor` in `sign-in.tsx`; it opens by itself when the hash carries
+  `?reset` or `?link`, so a notice is never hidden), with "Forgot password?"
+  beside the label; a right password
   then asks for an emailed code on `#/verify`. `#/signin` still works and just
   shows this same page.
 - **One look for every signed-out screen**: `SignInBackdrop`, `SignInCard` and
