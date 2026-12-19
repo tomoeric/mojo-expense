@@ -1,11 +1,15 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/api";
 import {
   DealerContinue, DealerSignIn, DealerVerify, DealerWelcome,
 } from "@/pages/dealer-access";
 import { SignIn } from "@/components/sign-in";
-import { DutchMillerApp } from "@/pages/dutch-miller";
+// The signed-in app is most of the code in this bundle, and a signed-out
+// visitor (the first page anyone sees) never needs it. Loading it on demand
+// is what lets the sign-in page arrive quickly on a phone.
+const DutchMillerApp = lazy(() =>
+  import("@/pages/dutch-miller").then((m) => ({ default: m.DutchMillerApp })));
 
 /**
  * The shell.
@@ -66,10 +70,16 @@ export function App() {
   }
 
   return (
-    <DutchMillerApp
-      user={auth.data?.user ?? null}
-      isAdmin={auth.data?.isAdmin ?? false}
-    />
+    <Suspense fallback={
+      <div className="grid min-h-screen place-items-center">
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      </div>
+    }>
+      <DutchMillerApp
+        user={auth.data?.user ?? null}
+        isAdmin={auth.data?.isAdmin ?? false}
+      />
+    </Suspense>
   );
 }
 

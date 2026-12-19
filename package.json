@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "MOJO Partners \u2014 the MOJO Partners portal (formerly Dutch Miller)",
+  "description": "MOJO Partners — the MOJO Partners portal (formerly Dutch Miller)",
   "scripts": {
     "dev": "NODE_ENV=development tsx watch server/index.ts",
     "build": "pnpm run typecheck && vite build && pnpm run build:server",
@@ -13,8 +13,9 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.90.21",
+    "compression": "^1.8.2",
     "cookie-parser": "^1.4.7",
-    "express": "^5.1.0",
+    "express": "^5.3.0",
     "fflate": "^0.8.3",
     "lucide-react": "^0.545.0",
     "openid-client": "^6.8.7",
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.14",
+    "@types/compression": "^1.8.1",
     "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.6",
     "@types/node": "^25.3.3",
