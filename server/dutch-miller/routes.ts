@@ -529,8 +529,8 @@ const denied = (req: Request, why: string): void => {
  */
 function userScope(req: Request): Account | null {
   const real = req.viewingAs?.real ?? req.user;
-  const named = String(req.get("x-partner-account") ?? req.query.account ?? "").trim() !== "";
-  if (isSuperEmail(real?.email ?? "") && !named) return null;
+  const asked = req.get("x-users-scope") === "partner";
+  if (isSuperEmail(real?.email ?? "") && !asked) return null;
   return req.account ?? null;
 }
 
@@ -583,7 +583,7 @@ dutchMillerRouter.get("/users", requireDmAdmin, async (req: Request, res: Respon
       accounts: u.allAccounts ? accounts.map((a) => a.id) : (scope.get(u.email) ?? []),
     })),
     accounts: accounts
-      .filter((a) => !userScope(req) || isSuperEmail(req.user?.email ?? "") && !String(req.get("x-partner-account") ?? "")
+      .filter((a) => !userScope(req)
         || a.id === userScope(req)!.id || a.id === userScope(req)!.parentId)
       .map((a) => ({
         id: a.id, slug: a.slug, name: a.name, affiliation: a.affiliation,

@@ -356,6 +356,7 @@ export function DutchMillerApp({
       ...i.children.map((c) => c.route),
     ]),
     ...admin.map((a) => `admin/${a.key}`),
+    ...(dmAdmin && slug ? ["admin/partner-users"] : []),
   ];
   const [route, go] = useRoute(routes);
   const [users, setUsers] = useState(false);
@@ -501,9 +502,9 @@ export function DutchMillerApp({
               </p>
               <button
                 type="button"
-                onClick={() => go("admin/users")}
+                onClick={() => go("admin/partner-users")}
                 className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors ${
-                  route === "admin/users"
+                  route === "admin/partner-users"
                     ? "bg-[#29f558]/15 font-semibold text-emerald-700"
                     : "text-muted-foreground hover:bg-muted/60"
                 }`}
@@ -580,6 +581,17 @@ export function DutchMillerApp({
               {route === "admin/users" && dmAdmin && (
                 <DmPeopleDialog
                   embedded
+                  me={access.email}
+                  iAmSuper={access.role === "super"}
+                  onClose={() => undefined}
+                  onViewAs={startViewAs}
+                  onHistory={(email) => { setHistoryFor(email); go("admin/audit"); }}
+                />
+              )}
+              {route === "admin/partner-users" && dmAdmin && (
+                <DmPeopleDialog
+                  embedded
+                  partnerName={access.account?.name ?? "this partner"}
                   me={access.email}
                   iAmSuper={access.role === "super"}
                   onClose={() => undefined}

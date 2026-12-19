@@ -794,9 +794,10 @@ first group, with three separate legal entities beneath it.
   the entity, a row on its parent group (read at query time, never copied), or the
   All Accounts mark. The pinned account administrators are not listed; they hold
   everything by configuration. `userScope(req)` decides the scope: the account
-  administrator with NO partner named is on the platform screen and gets everybody,
-  because the server resolves a default account for every request and that must not
-  narrow the platform list. Everyone else, and any named partner, is scoped.
+  administrator gets everybody UNLESS the request carries `x-users-scope: partner`,
+  which `partner.ts` adds on the rail's `#/admin/partner-users` page only. The
+  user-icon Users & Access (`#/admin/users`) stays the platform list for the account
+  administrator even inside a partner. Everyone else is always scoped to their partner.
 - **Every response that returns users goes through `usersFor(req)`** (the GET
   routes and the mutation responses alike). A mutation that returned the raw list
   would hand an entity administrator the whole platform's people as a side effect.
@@ -809,8 +810,9 @@ first group, with three separate legal entities beneath it.
   who does not hold the entity answers 404, as a person who does not exist. The
   account administrator is never refused. Hiding the buttons is not the control.
 - **Rail**: an admin-only "Administration" divider with "Users & Access" at the
-  foot of each partner's rail, route `#/admin/users`, only when a partner path is
-  in the URL. The user-icon menu still offers it.
+  foot of each partner's rail, route `#/admin/partner-users`, only when a partner path is
+  in the URL. The user-icon menu still offers the platform page at `#/admin/users`.
+- **The Manage menu in the Users list is FIXED to the window** (placed from the button's rectangle, opens upward when there is no room below, scrolls inside itself). It was absolutely positioned inside the list's scroll box and a row near the bottom opened a menu that was clipped and unreachable. Not browser-tested here.
 - Test: `scripts/test-entity-users.ts` (HTTP; direct, group-held, mark, other
   entity, the action guard, the platform list). NOT built: a browser pass over the
   new rail item; the group-settings screen.

@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Building2, ChevronDown, Eye, Loader2, Mail, Pencil, Power, ScrollText, Search, Send, ShieldCheck,
@@ -52,8 +52,10 @@ type Person = {
  * buttons.
  */
 export function DmPeopleDialog({
-  me, iAmSuper, onClose, onViewAs, onHistory, embedded = false,
+  me, iAmSuper, onClose, onViewAs, onHistory, embedded = false, partnerName = "",
 }: {
+  /** Set on the rail's page: the list is this partner's people only. */
+  partnerName?: string;
   me: string;
   iAmSuper: boolean;
   onClose: () => void;
@@ -158,9 +160,9 @@ export function DmPeopleDialog({
           <div className="min-w-0">
             <h2 className="text-base font-semibold">Users</h2>
             <p className="text-sm text-muted-foreground">
-              Everyone who can reach the platform: MOJO staff on the access list, and
-              everyone invited from outside. One list, shared by every partner —
-              which partners somebody can open is set per person below.
+              {partnerName
+                ? `People who can open ${partnerName}, directly or through its group. Anyone who also works in other partners is listed, but only an account administrator can change them.`
+                : "Everyone who can reach the platform: MOJO staff on the access list, and everyone invited from outside. One list, shared by every partner — which partners somebody can open is set per person below."}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -681,14 +683,37 @@ function ManageMenu({
   onRemove: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  /*
+   * Where the menu sits is worked out from the button on the screen when it
+   * opens, and the menu is FIXED to the window. The list scrolls inside its
+   * own box, and an absolutely positioned menu was clipped by that box, so a
+   * row near the bottom opened a menu nobody could reach. It opens upward
+   * when there is no room below.
+   */
+  const btn = useRef<HTMLButtonElement>(null);
+  const [place, setPlace] = useState<{ top?: number; bottom?: number; right: number; max: number }>(
+    { right: 16, max: 400 });
   const p = person;
   const pick = (fn: () => void) => () => { setOpen(false); fn(); };
+  const toggle = () => {
+    if (!open && btn.current) {
+      const r = btn.current.getBoundingClientRect();
+      const below = window.innerHeight - r.bottom - 8;
+      const above = r.top - 8;
+      const right = Math.max(8, window.innerWidth - r.right);
+      setPlace(below >= 320 || below >= above
+        ? { top: r.bottom + 4, right, max: Math.max(160, below) }
+        : { bottom: window.innerHeight - r.top + 4, right, max: Math.max(160, above) });
+    }
+    setOpen((v) => !v);
+  };
 
   return (
     <div className="relative shrink-0">
       <button
+        ref={btn}
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggle}
         aria-haspopup="menu"
         aria-expanded={open}
         className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-muted"
@@ -702,7 +727,8 @@ function ManageMenu({
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
           <div
             role="menu"
-            className="absolute right-0 z-20 mt-1 w-60 overflow-hidden rounded-lg border border-border bg-card shadow-lg"
+            style={{ position: "fixed", top: place.top, bottom: place.bottom, right: place.right, maxHeight: place.max }}
+            className="z-20 w-60 overflow-y-auto rounded-lg border border-border bg-card shadow-lg"
           >
             {!p.pinnedSuper && (
               <Item icon={<Pencil className="h-3.5 w-3.5" />} onClick={pick(onEdit)}>
