@@ -460,6 +460,39 @@ export async function holdersOf(accountId: string): Promise<string[]> {
   return rows.map((r) => r.email);
 }
 
+/**
+ * How far somebody's access reaches, measured from ONE account.
+ *
+ *   none  — they do not hold it
+ *   only  — it is the only thing they hold: a row on this very account and
+ *           nothing else, no group row, no All Accounts mark
+ *   wider — they hold it AND more: through the group (every entity under
+ *           it), through the All Accounts mark, or with a second row
+ *
+ * An entity's administrator manages the "only" people. A "wider" person
+ * appears in the entity's list, because they do work there, but changing
+ * them (switching them off, removing them, signing them out) would reach
+ * other entities the administrator has no say over.
+ */
+export type Reach = "none" | "only" | "wider";
+export async function reachOn(
+  email: string, accountId: string, allAccountsMark: boolean,
+): Promise<Reach> {
+  await ensure();
+  const { rows } = await db().query<{ account_id: string; parent_id: string | null }>(
+    `SELECT x.account_id, a.parent_id
+       FROM dm_account_access x
+       JOIN dm_accounts a ON a.id = $2
+      WHERE x.email = $1`,
+    [email.trim().toLowerCase(), accountId]);
+  const parent = rows[0]?.parent_id ?? "";
+  const here = rows.some((r) => r.account_id === accountId
+    || (parent && r.account_id === parent));
+  if (!here && !allAccountsMark) return "none";
+  const onlyThis = rows.length === 1 && rows[0]!.account_id === accountId;
+  return onlyThis && !allAccountsMark ? "only" : "wider";
+}
+
 /** Drop every assignment, for somebody being removed from the platform. */
 export async function forgetAccountAccess(email: string): Promise<void> {
   await ensure();

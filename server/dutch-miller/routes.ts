@@ -80,7 +80,7 @@ import {
   accountLine, accountsFor, getAccount, assignedAccounts, createAccount, forgetAccountAccess,
   holdersOf, listAccounts, renameAccount, setAccountStatus,
   setAssignedAccounts, slugFrom, slugProblem,
-  setAccountParent, changeAccountSlug, aliasTarget, childrenOf,
+  setAccountParent, changeAccountSlug, aliasTarget, childrenOf, reachOn,
 } from "./accounts.js";
 
 /**
@@ -520,9 +520,41 @@ const denied = (req: Request, why: string): void => {
     ...who(req) });
 };
 
+/**
+ * The partner whose people a Users response is limited to, or null for the
+ * platform-wide list. The account administrator with NO partner named is on
+ * the platform's own screen (the server still resolves a default account for
+ * every request, which must not narrow that list); naming one, or being anybody
+ * else, scopes it. Judged on the real person.
+ */
+function userScope(req: Request): Account | null {
+  const real = req.viewingAs?.real ?? req.user;
+  const named = String(req.get("x-partner-account") ?? req.query.account ?? "").trim() !== "";
+  if (isSuperEmail(real?.email ?? "") && !named) return null;
+  return req.account ?? null;
+}
+
+/**
+ * The user list a response may carry. Outside a partner it is everybody; inside
+ * one it is only the people who hold that partner (directly, through its group,
+ * or by the All Accounts mark), and never the pinned account administrators.
+ * Every response that returns users goes through this, so a mutation cannot
+ * hand an entity administrator the whole platform's list as a side effect.
+ */
+async function usersFor(req: Request) {
+  const all = await listDmUsers();
+  const acct = userScope(req);
+  if (!acct) return all;
+  const held = new Set([
+    ...(await holdersOf(acct.id)),
+    ...(acct.parentId ? await holdersOf(acct.parentId) : []),
+  ]);
+  return all.filter((u) => !isSuperEmail(u.email) && (u.allAccounts || held.has(u.email)));
+}
+
 dutchMillerRouter.get("/users", requireDmAdmin, async (req: Request, res: Response) => {
   const [users, roles, accounts] = await Promise.all([
-    listDmUsers(), listRoles(req.account?.id), listAccounts(),
+    usersFor(req), listRoles(req.account?.id), listAccounts(),
   ]);
   const byKey = new Map(roles.map((r) => [r.key, r.name]));
   /*
@@ -550,10 +582,13 @@ dutchMillerRouter.get("/users", requireDmAdmin, async (req: Request, res: Respon
       // assignment list underneath the mark.
       accounts: u.allAccounts ? accounts.map((a) => a.id) : (scope.get(u.email) ?? []),
     })),
-    accounts: accounts.map((a) => ({
-      id: a.id, slug: a.slug, name: a.name, affiliation: a.affiliation,
-      line: accountLine(a), status: a.status, parentId: a.parentId,
-    })),
+    accounts: accounts
+      .filter((a) => !userScope(req) || isSuperEmail(req.user?.email ?? "") && !String(req.get("x-partner-account") ?? "")
+        || a.id === userScope(req)!.id || a.id === userScope(req)!.parentId)
+      .map((a) => ({
+        id: a.id, slug: a.slug, name: a.name, affiliation: a.affiliation,
+        line: accountLine(a), status: a.status, parentId: a.parentId,
+      })),
     roles,
     allPages: DM_PAGES,
     allGrants: DM_GRANTS,
@@ -652,9 +687,43 @@ dutchMillerRouter.get("/people", requireDmAdmin, async (req: Request, res: Respo
     });
   }
 
+  /*
+   * Inside an entity, the list is THAT entity's people and nobody else.
+   *
+   * Somebody who holds the entity directly, holds its group, or carries
+   * the All Accounts mark is listed, because they do work here. The
+   * pinned account administrators are not: they hold everything by
+   * configuration, and listing them in every entity would be noise that
+   * reads like an assignment. The full list is the platform's Users &
+   * Access, outside any partner.
+   */
+  const scoped = userScope(req);
+  const inThis = scoped?.id ?? "";
+  let people = [...rows.values()];
+  let partnerList = partners;
+  if (inThis) {
+    const parent = scoped?.parentId ?? "";
+    people = people.filter((r) => !r.pinnedSuper
+      && (r.allAccounts || r.accounts.includes(inThis)
+        || (parent !== "" && r.accounts.includes(parent))));
+    /*
+     * Another partner's name is not this partner's to read. The row says
+     * which partners somebody holds; inside an entity that is narrowed to
+     * this one (and its group), unless the viewer is the account
+     * administrator, whose job is the whole platform.
+     */
+    if (!iAmSuper) {
+      const keep = new Set([inThis, parent].filter(Boolean));
+      partnerList = partners.filter((a) => keep.has(a.id));
+      people = people.map((r) => ({
+        ...r, accounts: r.accounts.filter((id) => keep.has(id)),
+      }));
+    }
+  }
+
   res.json({
-    people: [...rows.values()].sort((a, b) => a.name.localeCompare(b.name)),
-    accounts: partners.map((a) => ({
+    people: people.sort((a, b) => a.name.localeCompare(b.name)),
+    accounts: partnerList.map((a) => ({
       id: a.id, name: a.name, affiliation: a.affiliation,
       line: accountLine(a), status: a.status, parentId: a.parentId,
     })),
@@ -896,6 +965,18 @@ dutchMillerRouter.post("/users", requireDmAdmin, async (req: Request, res: Respo
       return;
     }
 
+    // Changing the role of somebody who works beyond this partner changes
+    // it for them everywhere a shared role applies: not an entity admin's.
+    {
+      const existing = await getDmUser(email);
+      if (existing && req.account && existing.roleKey !== wanted
+        && !(isStaff(req.viewingAs?.real ?? req.user) && isSuperEmail((req.viewingAs?.real ?? req.user)?.email ?? ""))
+        && (await reachOn(email, req.account.id, existing.allAccounts)) === "wider") {
+        denied(req, `role change beyond this partner — ${email}`);
+        res.status(403).json({ error: "That person also works in other partners, so only an account administrator can change their role." });
+        return;
+      }
+    }
     const user = await saveDmUser({
       email,
       roleKey: wanted,
@@ -941,15 +1022,45 @@ dutchMillerRouter.post("/users", requireDmAdmin, async (req: Request, res: Respo
       await inviteUser(req, email, by);
     }
     emitChange("users");
-    res.json({ user: await getDmUser(email), users: await listDmUsers() });
+    res.json({ user: await getDmUser(email), users: await usersFor(req) });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 
+/**
+ * Inside a partner account, an administrator who is not the account
+ * administrator may act only on people whose access is THIS account and
+ * nothing more. Somebody who also holds the group, another entity or the
+ * All Accounts mark is listed (they work here) but is not this entity's
+ * to switch off, sign out, remove or make choose a new password: that
+ * would reach places the administrator cannot see. Outside an account
+ * (the platform's own screen) the account administrator is the caller.
+ * Hiding the buttons is presentation; this is the control.
+ */
+async function entityMayAct(req: Request, res: Response, email: string): Promise<boolean> {
+  const real = req.viewingAs?.real ?? req.user;
+  if (isStaff(real) && isSuperEmail(real?.email ?? "")) return true;
+  const sc = userScope(req);
+  if (!sc) return true;
+  const row = await getDmUser(email);
+  const reach = isSuperEmail(email) ? "wider"
+    : await reachOn(email, sc.id, row?.allAccounts === true);
+  if (reach === "only") return true;
+  denied(req, `outside this partner's people — ${email}`);
+  // Not-held answers exactly as a person who does not exist.
+  res.status(reach === "none" ? 404 : 403).json({
+    error: reach === "none"
+      ? "No such person here."
+      : "That person also works in other partners, so only an account administrator can change them.",
+  });
+  return false;
+}
+
 /** Send the invite again. The previous link stops working the moment this does. */
 dutchMillerRouter.post("/users/:email/invite", requireDmAdmin, async (req: Request, res: Response) => {
   const email = String(req.params.email ?? "").toLowerCase();
+  if (!(await entityMayAct(req, res, email))) return;
   const row = await getDmUser(email);
   if (!row || row.authMethod !== "link") {
     res.status(400).json({ error: "That account does not sign in with a link." });
@@ -962,7 +1073,7 @@ dutchMillerRouter.post("/users/:email/invite", requireDmAdmin, async (req: Reque
   try {
     emitChange("users");
     await inviteUser(req, email, actor(req));
-    res.json({ users: await listDmUsers() });
+    res.json({ users: await usersFor(req) });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
   }
@@ -971,6 +1082,7 @@ dutchMillerRouter.post("/users/:email/invite", requireDmAdmin, async (req: Reque
 /** Switch an account off or back on. Off also ends every open session. */
 dutchMillerRouter.post("/users/:email/enabled", requireDmAdmin, async (req: Request, res: Response) => {
   const email = String(req.params.email ?? "").toLowerCase();
+  if (!(await entityMayAct(req, res, email))) return;
   const enabled = (req.body ?? {}).enabled === true;
   const out = await setDmUserEnabled(email, enabled, actor(req), await roleOf(req));
   if (!out.ok) { res.status(403).json({ error: out.reason }); return; }
@@ -980,16 +1092,17 @@ dutchMillerRouter.post("/users/:email/enabled", requireDmAdmin, async (req: Requ
     subject: email, actor: actor(req),
   });
   emitChange("users");
-  res.json({ users: await listDmUsers() });
+  res.json({ users: await usersFor(req) });
 });
 
 /** Sign them out everywhere, without switching the account off. */
 dutchMillerRouter.post("/users/:email/revoke", requireDmAdmin, async (req: Request, res: Response) => {
   const email = String(req.params.email ?? "").toLowerCase();
+  if (!(await entityMayAct(req, res, email))) return;
   await revokeDmSessions(email);
   forgetEpoch(email);
   await audit({ action: "sessions.revoked", subject: email, actor: actor(req) });
-  res.json({ users: await listDmUsers() });
+  res.json({ users: await usersFor(req) });
 });
 
 /**
@@ -1000,6 +1113,7 @@ dutchMillerRouter.post("/users/:email/revoke", requireDmAdmin, async (req: Reque
  */
 dutchMillerRouter.post("/users/:email/password/clear", requireDmAdmin, async (req: Request, res: Response) => {
   const email = String(req.params.email ?? "").toLowerCase();
+  if (!(await entityMayAct(req, res, email))) return;
   const row = await getDmUser(email);
   if (!row || row.authMethod !== "link") {
     res.status(404).json({ error: "No such account." });
@@ -1009,11 +1123,12 @@ dutchMillerRouter.post("/users/:email/password/clear", requireDmAdmin, async (re
   forgetEpoch(email);
   await audit({ action: "password.cleared", subject: email, actor: actor(req) });
   emitChange("users");
-  res.json({ users: await listDmUsers() });
+  res.json({ users: await usersFor(req) });
 });
 
 dutchMillerRouter.delete("/users/:email", requireDmAdmin, async (req: Request, res: Response) => {
   const email = String(req.params.email ?? "").toLowerCase();
+  if (!(await entityMayAct(req, res, email))) return;
   const out = await removeDmUser(email, await roleOf(req));
   if (!out.ok) { res.status(409).json({ error: out.reason }); return; }
   // Their partner assignments go with them. A row left behind would
@@ -1022,7 +1137,7 @@ dutchMillerRouter.delete("/users/:email", requireDmAdmin, async (req: Request, r
   await forgetAccountAccess(email);
   forgetEpoch(email);
   await audit({ action: "account.removed", subject: email, actor: actor(req) });
-  res.json({ users: await listDmUsers() });
+  res.json({ users: await usersFor(req) });
 });
 
 /* ------------------------------------------------------------------ *

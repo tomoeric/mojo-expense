@@ -788,6 +788,33 @@ first group, with three separate legal entities beneath it.
   HTTP; a browser pass over the partner list, Manage dialog and the path-forward
   redirect.
 
+### Users & Access inside an entity (owner, 2026-12-19)
+
+- **Inside a partner, the Users list is that partner's people only**: a row on
+  the entity, a row on its parent group (read at query time, never copied), or the
+  All Accounts mark. The pinned account administrators are not listed; they hold
+  everything by configuration. `userScope(req)` decides the scope: the account
+  administrator with NO partner named is on the platform screen and gets everybody,
+  because the server resolves a default account for every request and that must not
+  narrow the platform list. Everyone else, and any named partner, is scoped.
+- **Every response that returns users goes through `usersFor(req)`** (the GET
+  routes and the mutation responses alike). A mutation that returned the raw list
+  would hand an entity administrator the whole platform's people as a side effect.
+  The partner list on `/people` and `/users` is narrowed the same way, and a
+  person's row names only this partner and its group.
+- **An entity administrator may act only on people whose access is THIS entity and
+  nothing more** (`entityMayAct`, `reachOn` in `accounts.ts`): switch off, sign out,
+  require a new password, remove, and change role. Somebody who also holds the group,
+  another entity or the All Accounts mark is listed but refused with 403; somebody
+  who does not hold the entity answers 404, as a person who does not exist. The
+  account administrator is never refused. Hiding the buttons is not the control.
+- **Rail**: an admin-only "Administration" divider with "Users & Access" at the
+  foot of each partner's rail, route `#/admin/users`, only when a partner path is
+  in the URL. The user-icon menu still offers it.
+- Test: `scripts/test-entity-users.ts` (HTTP; direct, group-held, mark, other
+  entity, the action guard, the platform list). NOT built: a browser pass over the
+  new rail item; the group-settings screen.
+
 ### Two switches, and they are not the same
 
 - **`dm_accounts.status`** — the ACCOUNT, deactivated. Blocks everybody but an

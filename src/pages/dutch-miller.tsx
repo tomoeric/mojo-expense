@@ -490,6 +490,29 @@ export function DutchMillerApp({
               somewhere else. Administrators only; the route decides
               again. */}
           {dmAdmin && access && <AddPage />}
+          {/* Administration for THIS partner, under a rule so it never
+              reads as one of the pages people come here to work in.
+              Administrators only, and the people it lists are this
+              partner's alone; the server decides both again. */}
+          {dmAdmin && access && slug && (
+            <div className="mt-3 border-t border-border pt-3">
+              <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                Administration
+              </p>
+              <button
+                type="button"
+                onClick={() => go("admin/users")}
+                className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-colors ${
+                  route === "admin/users"
+                    ? "bg-[#29f558]/15 font-semibold text-emerald-700"
+                    : "text-muted-foreground hover:bg-muted/60"
+                }`}
+              >
+                <Users className="h-4 w-4" />
+                <span className="flex-1 truncate">Users & Access</span>
+              </button>
+            </div>
+          )}
         </nav>
 
         <div className="min-w-0 flex-1">
