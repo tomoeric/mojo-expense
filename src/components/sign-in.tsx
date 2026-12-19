@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { BRAND_DOT_COLORS, SITE_DOTS } from "@/components/sign-in-sites";
 
 /*
@@ -66,9 +67,12 @@ function SiteMap() {
   );
 }
 
-export function SignIn({ authConfigured }: { authConfigured: boolean }) {
-  const returnTo = encodeURIComponent(window.location.pathname + window.location.hash);
-
+/**
+ * The night-blue field, site map, floating droplets, brand bar and footer.
+ * Shared by the Microsoft sign-in and the dealer's emailed-code screens so
+ * the two doors are one page to look at.
+ */
+export function SignInBackdrop({ children }: { children: React.ReactNode }) {
   return (
     <div
       className="relative min-h-screen overflow-hidden text-white"
@@ -107,6 +111,125 @@ export function SignIn({ authConfigured }: { authConfigured: boolean }) {
         </div>
       </div>
 
+      {children}
+
+      <div className="relative z-10 pb-6 text-center text-[11px] uppercase tracking-widest text-white/30">
+        Powered by Mojo · Express Exterior Car Wash
+      </div>
+
+      <style>{`
+        @keyframes mojoFloat {
+          0%, 100% { transform: translateY(0px) rotate(-4deg); opacity: 0.45; }
+          50% { transform: translateY(-18px) rotate(4deg); opacity: 0.75; }
+        }
+      `}</style>
+    </div>
+  );
+}
+
+/** The white card, the same on every sign-in screen. */
+export function SignInCard({ children }: { children: React.ReactNode }) {
+  return (
+    <div
+      className="relative z-10 w-full max-w-sm rounded-2xl bg-white/95 p-7 text-slate-900 backdrop-blur-md"
+      style={{ boxShadow: "0 30px 80px -20px rgba(42, 245, 86, 0.4), 0 10px 30px -10px rgba(0,0,0,0.4)" }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** The card's heading, so a new screen cannot drift from the first one. */
+export function SignInCardHeading({ sub }: { sub: string }) {
+  return (
+    <div className="mb-6 text-center">
+      <h2 className="text-2xl font-bold" style={{ color: NAVY, fontFamily: "Outfit, Inter, sans-serif" }}>
+        MOJO Car Wash Partners
+      </h2>
+      <p className="mt-1 text-sm text-slate-500">{sub}</p>
+    </div>
+  );
+}
+
+export const SIGN_IN_GREEN = GREEN;
+export const SIGN_IN_NAVY = NAVY;
+
+
+/**
+ * The invited dealer's door, on the same card as Microsoft, like Mission
+ * Control's email field. There is no password in this app, so there is no
+ * "forgot password": a code is emailed every time, and the line beside the
+ * label says so. Same answer for every address (the next screen is the same
+ * whether or not the address has access).
+ */
+function EmailCodeForm() {
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const link = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("link");
+  const trouble = link === "used" ? "That link has already been used. Get a sign-in code below."
+    : link === "expired" ? "Sign-in now uses a code, not a link. Get one below."
+    : link === "unknown" ? "That link is not valid. Get a sign-in code below."
+    : link === "inactive" ? "That account is not active. Ask your MOJO contact."
+    : "";
+
+  const ask = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/dm-auth/request", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const body = await res.json();
+      if (!res.ok) { setError(body.error ?? "Something went wrong."); return; }
+      window.location.hash = "/verify";
+    } catch {
+      setError("Could not reach the server. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void ask(); }} className="text-left">
+      {trouble && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{trouble}</p>}
+      <div className="mb-1 flex items-baseline justify-between">
+        <label htmlFor="dm-email" className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          Email
+        </label>
+        <span className="text-[11px] text-slate-400">No password. We email a code.</span>
+      </div>
+      <input
+        id="dm-email"
+        type="email"
+        autoComplete="email"
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+        placeholder="you@dealership.com"
+        className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-[#2AF556] focus:ring-2 focus:ring-[#2AF556]/30"
+      />
+      {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+      <button
+        type="submit"
+        disabled={busy || !email.includes("@")}
+        className="mt-3 inline-flex h-12 w-full items-center justify-center rounded-full border border-slate-200 bg-slate-50 text-sm font-bold text-slate-800 transition-colors hover:bg-white disabled:opacity-50"
+      >
+        {busy ? "Sending…" : "Email me a sign-in code"}
+      </button>
+      <p className="mt-4 text-center text-[11px] text-slate-400">
+        Trouble signing in? Access is by invitation. Ask your MOJO contact.
+      </p>
+    </form>
+  );
+}
+
+export function SignIn({ authConfigured }: { authConfigured: boolean }) {
+  const returnTo = encodeURIComponent(window.location.pathname + window.location.hash);
+
+  return (
+    <SignInBackdrop>
       <div className="relative z-10 mx-auto grid max-w-[1600px] gap-8 px-6 pb-16 pt-4 sm:px-12 lg:grid-cols-2 lg:px-20">
         <div className="flex flex-col justify-center space-y-6 py-8">
           <div className="space-y-3">
@@ -152,38 +275,21 @@ export function SignIn({ authConfigured }: { authConfigured: boolean }) {
             className="absolute left-1/2 top-1/2 hidden w-[620px] max-w-none -translate-x-1/2 -translate-y-1/2 opacity-[0.14] lg:block"
             style={{ filter: "drop-shadow(0 0 60px rgba(42, 245, 86, 0.35))" }}
           />
-          <div
-            className="relative z-10 w-full max-w-sm rounded-2xl bg-white/95 p-7 text-slate-900 backdrop-blur-md"
-            style={{ boxShadow: "0 30px 80px -20px rgba(42, 245, 86, 0.4), 0 10px 30px -10px rgba(0,0,0,0.4)" }}
-          >
-            <div className="mb-6 text-center">
-              <h2 className="text-2xl font-bold" style={{ color: NAVY, fontFamily: "Outfit, Inter, sans-serif" }}>
-                MOJO Car Wash Partners
-              </h2>
-              <p className="mt-1 text-sm text-slate-500">Sign in to your account</p>
-            </div>
+          <SignInCard>
+            <SignInCardHeading sub="Sign in to your account" />
 
             {authConfigured ? (
-              <>
-                <a
-                  href={`/api/login?returnTo=${returnTo}`}
-                  className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full text-base font-bold shadow-lg transition-all hover:scale-[1.01] hover:shadow-xl"
-                  style={{ backgroundColor: GREEN, color: NAVY, boxShadow: "0 10px 15px -3px rgba(42,245,86,0.3)" }}
-                >
-                  <MicrosoftMark />
-                  Sign in with Microsoft
-                </a>
-                {/* The second door, for invited dealer staff: an emailed
-                    one-time link, never a password and never a signup. */}
-                <div className="mt-4 text-center">
-                  <a href="/#/signin" className="text-xs text-slate-400 transition-colors hover:text-slate-600">
-                    Sign in with email
-                  </a>
-                </div>
-              </>
+              <a
+                href={`/api/login?returnTo=${returnTo}`}
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full text-base font-bold shadow-lg transition-all hover:scale-[1.01] hover:shadow-xl"
+                style={{ backgroundColor: GREEN, color: NAVY, boxShadow: "0 10px 15px -3px rgba(42,245,86,0.3)" }}
+              >
+                <MicrosoftMark />
+                Sign in with Microsoft
+              </a>
             ) : (
               <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-left text-sm">
-                <p className="font-semibold text-amber-900">Sign-in is not configured</p>
+                <p className="font-semibold text-amber-900">Microsoft sign-in is not configured</p>
                 <p className="mt-1 text-amber-800">
                   Set <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-xs">AZURE_TENANT_ID</code>,{" "}
                   <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-xs">AZURE_CLIENT_ID</code> and{" "}
@@ -192,20 +298,16 @@ export function SignIn({ authConfigured }: { authConfigured: boolean }) {
                 </p>
               </div>
             )}
-          </div>
+            <div className="my-5 flex items-center gap-3 text-[11px] uppercase tracking-wider text-slate-400">
+              <span className="h-px flex-1 bg-slate-200" />
+              or invited dealer
+              <span className="h-px flex-1 bg-slate-200" />
+            </div>
+            <EmailCodeForm />
+          </SignInCard>
         </div>
       </div>
 
-      <div className="relative z-10 pb-6 text-center text-[11px] uppercase tracking-widest text-white/30">
-        Powered by Mojo · Express Exterior Car Wash
-      </div>
-
-      <style>{`
-        @keyframes mojoFloat {
-          0%, 100% { transform: translateY(0px) rotate(-4deg); opacity: 0.45; }
-          50% { transform: translateY(-18px) rotate(4deg); opacity: 0.75; }
-        }
-      `}</style>
-    </div>
+    </SignInBackdrop>
   );
 }

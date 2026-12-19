@@ -61,10 +61,11 @@ async function main() {
       await page.screenshot({ path: `/tmp/signin-${w}.png`, fullPage: true });
 
       if (w > 640) {
-        await page.getByRole("link", { name: "Sign in with email" }).click();
-        await page.waitForTimeout(800);
-        check(page.url().endsWith("#/signin"), "email link goes to #/signin");
-        check(await page.getByText("Sign in to your account").count() === 0, "email link actually switches the page");
+        // The email door is on the SAME card as Microsoft, like Mission
+        // Control's email field: no separate page to click through to.
+        check(await page.getByRole("link", { name: "Sign in with Microsoft" }).isVisible()
+          && await page.getByLabel("Email").isVisible(), "email field sits under the Microsoft button");
+        check(await page.getByText("No password. We email a code.").isVisible(), "says there is no password");
         await page.screenshot({ path: "/tmp/signin-email.png" });
 
         // The code door: email, then six digits. A made-up address on
@@ -72,7 +73,7 @@ async function main() {
         // for everybody.
         check(await page.getByRole("button", { name: "Email me a sign-in code" }).isDisabled(),
           "code door: button waits for an address");
-        await page.getByLabel("Work email").fill("nobody-here@example.invalid");
+        await page.getByLabel("Email").fill("nobody-here@example.invalid");
         await page.getByRole("button", { name: "Email me a sign-in code" }).click();
         await page.getByText("Check your email").waitFor();
         check(page.url().endsWith("#/verify"), "code door: goes on to #/verify");
@@ -102,7 +103,9 @@ async function main() {
         check(true, "code door: no sign-in in progress shows the expired screen");
         await page.goto(`${base}/#/continue`);
         await page.waitForTimeout(600);
-        check(page.url().endsWith("#/signin"), "retired link screen goes to the code door");
+        check(page.url().endsWith("#/signin") && await page.getByLabel("Email").isVisible(),
+          "retired link screen goes to the code door");
+        await page.screenshot({ path: "/tmp/signin-verify-after.png" });
       }
       check(errs.length === 0, `${w}px: no console errors ${errs.join(" | ")}`);
       check(bad.length === 0, `${w}px: no failed requests ${bad.join(" | ")}`);

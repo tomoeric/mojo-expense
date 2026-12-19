@@ -188,9 +188,16 @@ deployment.
   Outfit come from Google Fonts in `index.html`, and only this page names them.
 - **What differs from Mission Control is deliberate**: the pill and the
   top-right say MOJO Car Wash Partners, the tagline and the "18 brands · 155
-  sites" caption are gone (owner's call), and **"Sign in with email" is the
-  dealer's emailed link (`#/signin`), never a password form** — this app has
-  no passwords. Don't copy Mission Control's email/password form across.
+  sites" caption are gone (owner's call), and **the email door is the invited
+  dealer's emailed CODE, on the same card under the Microsoft button** (like
+  Mission Control's email field) — never a password form: this app has no
+  passwords, so there is deliberately no "forgot password" (the card says "No
+  password. We email a code."). Don't copy Mission Control's email/password
+  form across. `#/signin` still works and just shows this same page.
+- **One look for every signed-out screen**: `SignInBackdrop`, `SignInCard` and
+  `SignInCardHeading` in `sign-in.tsx` are shared by the Microsoft page and the
+  dealer's code and set-up screens (`dealer-access.tsx`), so a new signed-out
+  screen is built from them, never from a bare page.
 - **The shell re-renders on `hashchange`** (`App.tsx`). The signed-out doors
   are picked from the hash, and without the listener the email link changed
   the URL and left the Microsoft page on screen.
