@@ -40,11 +40,11 @@ async function main() {
     for (const [w, h] of [[1568, 900], [420, 900]] as const) {
       const page = await browser.newPage({ viewport: { width: w, height: h } });
       const errs: string[] = [];
-      page.on("console", (m) => { if (m.type() === "error" && !/fonts\.g|status of 400/.test(m.text())) errs.push(m.text()); });
+      page.on("console", (m) => { if (m.type() === "error" && !/fonts\.g|status of 4\d\d/.test(m.text())) errs.push(m.text()); });
       page.on("pageerror", (e) => errs.push(String(e)));
       const bad: string[] = [];
       page.on("response", (r) => { // The wrong code typed on purpose is a 400, and is the point.
-        if (r.url().startsWith(base) && r.status() >= 400 && !r.url().endsWith("/api/dm-auth/verify")) bad.push(`${r.status()} ${r.url()}`); });
+        if (r.url().startsWith(base) && r.status() >= 400 && !r.url().includes("/api/dm-auth/")) bad.push(`${r.status()} ${r.url()}`); });
 
       await page.goto(`${base}/`, { waitUntil: "networkidle" });
       await page.getByText("Sign in to your account").waitFor();
@@ -62,50 +62,67 @@ async function main() {
 
       if (w > 640) {
         // The email door is on the SAME card as Microsoft, like Mission
-        // Control's email field: no separate page to click through to.
+        // Control's email and password fields: no separate page.
         check(await page.getByRole("link", { name: "Sign in with Microsoft" }).isVisible()
-          && await page.getByLabel("Email").isVisible(), "email field sits under the Microsoft button");
-        check(await page.getByText("No password. We email a code.").isVisible(), "says there is no password");
+          && await page.getByLabel("Email").isVisible()
+          && await page.getByLabel("Password").isVisible(), "email and password sit under the Microsoft button");
+        check(await page.getByRole("link", { name: "Forgot password?" }).isVisible(), "Forgot password? is on the card");
+        check(await page.getByRole("button", { name: "Sign In" }).isDisabled(), "Sign In waits for both fields");
         await page.screenshot({ path: "/tmp/signin-email.png" });
 
-        // The code door: email, then six digits. A made-up address on
-        // purpose, so nothing is mailed and the screens are what they are
-        // for everybody.
-        check(await page.getByRole("button", { name: "Email me a sign-in code" }).isDisabled(),
-          "code door: button waits for an address");
+        // A wrong password: one message, and still on the card.
         await page.getByLabel("Email").fill("nobody-here@example.invalid");
-        await page.getByRole("button", { name: "Email me a sign-in code" }).click();
+        await page.getByLabel("Password").fill("not the right one at all");
+        await page.getByRole("button", { name: "Sign In" }).click();
+        await page.getByRole("alert").waitFor();
+        check((await page.getByRole("alert").innerText()).includes("email or password is not right"),
+          "a wrong password says so in one sentence");
+        check(!page.url().includes("verify"), "…and does not move on");
+
+        // Step two, the emailed code. The real server will not park a
+        // sign-in for an address that failed the password (that is the
+        // point), so the code screen is shown with the answers stubbed.
+        await page.route("**/api/dm-auth/login", (r) => r.fulfill({ json: { sent: true } }));
+        await page.route("**/api/dm-auth/pending", (r) => r.fulfill({ json: { email: "dealer@example.invalid", kind: "login" } }));
+        await page.getByRole("button", { name: "Sign In" }).click();
         await page.getByText("Check your email").waitFor();
-        check(page.url().endsWith("#/verify"), "code door: goes on to #/verify");
-        check(await page.getByText(/6-digit code is on its way/).isVisible()
-          && await page.getByText("15 minutes").first().isVisible(),
-          "code door: neutral wording and the 15 minutes");
-        check(await page.getByText(/No code after a few minutes/).isVisible(),
-          "code door: help line for a mistyped address");
-        check(await page.getByRole("button", { name: /Send a new code in \d+s/ }).isDisabled(),
-          "code door: resend counts down before it can be pressed");
-        check(await page.getByRole("button", { name: "Sign in" }).isDisabled(),
-          "code door: Sign in waits for six digits");
+        check(page.url().endsWith("#/verify"), "a right password goes on to #/verify");
+        check(await page.getByText("Didn't receive a code?").isVisible(), "standard resend wording is there");
+        check(await page.getByText(/Your password was right/).isVisible()
+          && await page.getByText("15 minutes").first().isVisible(), "the code screen names the 15 minutes");
+        check(await page.getByRole("button", { name: /Resend code in \d+s/ }).isDisabled(),
+          "resend counts down before it can be pressed");
+        check(await page.getByRole("button", { name: "Sign in" }).isDisabled(), "Sign in waits for six digits");
         await page.getByLabel("6-digit code").fill("12ab3456789");
-        check(await page.getByLabel("6-digit code").inputValue() === "123456",
-          "code door: only six digits are kept");
+        check(await page.getByLabel("6-digit code").inputValue() === "123456", "only six digits are kept");
         await page.getByRole("button", { name: "Sign in" }).click();
         await page.getByRole("alert").waitFor();
-        check((await page.getByRole("alert").innerText()).includes("not right or has expired"),
-          "code door: a wrong code says so, in the one sentence");
-        check(!page.url().includes("#/signin?") && await page.getByText("Check your email").isVisible(),
-          "code door: stays on the code screen");
+        check(await page.getByText("Check your email").isVisible(), "a refused code stays on the code screen");
         await page.screenshot({ path: "/tmp/signin-code.png" });
+        await page.unroute("**/api/dm-auth/login");
+        await page.unroute("**/api/dm-auth/pending");
+
+        // Forgot password.
         await page.context().clearCookies();
-        await page.goto(`${base}/#/verify`);
+        await page.goto(`${base}/#/forgot`);
+        await page.reload({ waitUntil: "networkidle" });
+        await page.getByText("Forgot your password?").waitFor();
+        await page.getByLabel("Email").fill("nobody-here@example.invalid");
+        await page.getByRole("button", { name: "Send reset code" }).click();
+        await page.getByText("Check your email").waitFor();
+        check(page.url().endsWith("#/reset"), "Forgot password goes on to #/reset");
+        check(await page.getByLabel("New password").isVisible() && await page.getByLabel("6-digit code").isVisible(),
+          "the reset screen asks for the code and a new password");
+        await page.screenshot({ path: "/tmp/signin-reset.png" });
+        await page.context().clearCookies();
+        await page.goto(`${base}/#/reset`);
         await page.reload({ waitUntil: "networkidle" });
         await page.getByText("That sign-in has expired").waitFor();
-        check(true, "code door: no sign-in in progress shows the expired screen");
+        check(true, "no reset in progress shows the expired screen");
         await page.goto(`${base}/#/continue`);
         await page.waitForTimeout(600);
-        check(page.url().endsWith("#/signin") && await page.getByLabel("Email").isVisible(),
-          "retired link screen goes to the code door");
-        await page.screenshot({ path: "/tmp/signin-verify-after.png" });
+        check(page.url().endsWith("#/signin") && await page.getByLabel("Password").isVisible(),
+          "the retired link screen goes to the sign-in card");
       }
       check(errs.length === 0, `${w}px: no console errors ${errs.join(" | ")}`);
       check(bad.length === 0, `${w}px: no failed requests ${bad.join(" | ")}`);

@@ -5,33 +5,37 @@ import { env } from "../env.js";
 import { publicOrigin } from "../origin.js";
 import { SESSION_TTL_MS, setSessionCookie, type SessionUser } from "../auth/session.js";
 import { sessionTtlMs } from "../auth/session-policy.js";
+import { forgetEpoch } from "../auth/index.js";
 import { button, isMailConfigured, layout, sendMail } from "../mail.js";
 import { LOCKOUT, audit, lockState, minutesLeft, requestMeta } from "./audit.js";
 import {
   CODE_TTL_MINUTES, codeSentRecently, issueCode, issueToken, peekToken, redeemToken,
   verifyCode,
 } from "./invites.js";
+import { dummyHash, hashPassword, passwordProblem, verifyPassword } from "./password.js";
 import { getAccountState } from "./settings.js";
-import { activateDmUser, getDmUser, isSuperEmail, markInvited } from "./users.js";
+import {
+  activateDmUser, getDmUser, getPasswordHash, isSuperEmail, markInvited, setPassword,
+} from "./users.js";
 
 /**
  * The second door: dealer staff, signing in with a six-digit emailed code.
  *
- *   SIGN-IN IS CODE-ONLY, EVERY TIME (owner, 2026-12-18). Enter the
- *   address, receive a code at THAT address, type it. 15 minutes, five
- *   guesses per code. There is no link to click and no trusted-browser
- *   skip: a remembered browser is a code nobody was asked for. The
- *   one-time LINK survives only for first-time account setup (invites).
- *   The code is only ever mailed to the address typed, and only when
- *   that address is an active invited dealer account.
+ *   SIGN-IN IS A PASSWORD AND AN EMAILED CODE, EVERY TIME (owner,
+ *   2026-12-19; code-only on 2026-12-18 was one factor and he asked for
+ *   two). Password first; only a right one sends the 6-digit code
+ *   (15 minutes, five guesses), and only the code signs anybody in. There
+ *   is no trusted-browser skip. The one-time LINK survives only for
+ *   first-time setup, where the person also chooses a password.
+ *   "Forgot password" mails a reset code to the invited address.
  *
  * Mounted OUTSIDE the app guards, because nobody using it is signed in
  * yet. That makes it the most exposed surface in the product, so the rules
  * here are deliberately blunt:
  *
  *   THERE IS NO SELF-SIGNUP. An address only exists here because an
- *   administrator invited it. `/request` will happily take any address and
- *   will send nothing to one it does not know.
+ *   administrator invited it. `/login` and `/forgot` take any address and
+ *   send nothing to one they do not know.
  *
  *   EVERY ANSWER IS THE SAME. Known, unknown, invited, disabled — the reply
  *   is always "if that address has access, check your email". Anything
@@ -72,7 +76,7 @@ const secure = () => process.env.NODE_ENV === "production";
 
 type Pending = {
   email: string;
-  kind: "invite" | "login";
+  kind: "invite" | "login" | "reset";
   /**
    * The link itself, still unspent, until the person confirms.
    *
@@ -178,8 +182,9 @@ async function sendInvite(req: Request, email: string, token: string): Promise<v
     "You have been given access",
     `<p style="margin:0 0 18px;font-size:15px;line-height:1.55">
        A MOJO administrator has set up an account for this address on the Dutch Miller
-       portal. Use the button below to finish setting it up — it takes a minute, and
-       you will be asked to confirm a short code we send you at that point.</p>
+       portal. Use the button below to finish setting it up. It takes a minute, and you
+       will choose a password. After that you sign in with that password and a code
+       we email you each time.</p>
      ${button(url, "Set up my account")}
      <p style="margin:0;font-size:13px;color:#71717a">This link works once, and expires in 3 days. Ask your MOJO contact for another if it runs out.</p>`,
     "If you were not expecting this, ignore it — nothing happens until the link is used.",
@@ -197,6 +202,17 @@ async function sendSignInCode(email: string, code: string): Promise<void> {
   ));
 }
 
+async function sendResetCode(email: string, code: string): Promise<void> {
+  await sendMail(email, "Reset your Dutch Miller password", layout(
+    "Reset your password",
+    `<p style="margin:0 0 10px;font-size:15px">Enter this code to choose a new password:</p>
+     <p style="margin:0 0 18px;font-size:30px;font-weight:700;letter-spacing:.18em">${code}</p>
+     <p style="margin:0;font-size:13px;color:#71717a">
+       It works once and expires in ${CODE_TTL_MINUTES} minutes.</p>`,
+    "If you did not ask for this, ignore it. Your password has not changed.",
+  ));
+}
+
 /* ------------------------------------------------------------------ *
  * Routes
  * ------------------------------------------------------------------ */
@@ -206,80 +222,162 @@ dealerAuthRouter.get("/config", (_req: Request, res: Response) => {
   res.json({ enabled: isMailConfigured() });
 });
 
-/**
- * Mail a sign-in code, if and only if this address may have one.
- *
- * The ONE place a login code is issued, used by the first request and by
- * resend, so neither can mail an address the other would refuse. An
- * address that was never invited, is disabled, belongs at the Microsoft
- * door, or has not finished setting up gets nothing, and the caller
- * cannot tell. Returns without sending when a code went out in the last
- * 30 seconds: a resend button is otherwise a way to mail somebody's
- * inbox in a loop.
- */
-async function sendLoginCodeIfAllowed(req: Request, email: string): Promise<void> {
-  const row = await getDmUser(email);
-  if (!row || row.authMethod !== "link" || isSuperEmail(email)) {
-    if (!row) await audit({ action: "login.unknown", subject: email, ...from(req) });
-    return;
-  }
-  if (row.status === "disabled") {
-    await audit({ action: "login.rejected", subject: email, ...from(req), detail: "disabled" });
-    return;
-  }
-  if (row.status === "invited") {
-    // Never set up, so the way in is still the invite link, not a code.
-    const t = await issueToken({ email, kind: "invite", ...from(req), bindBrowser: false });
-    await sendInvite(req, email, t.token);
-    await audit({ action: "invite.resent", subject: email, ...from(req) });
-    return;
-  }
-  if (await codeSentRecently(email, RESEND_COOLDOWN_SECONDS)) return;
-  await sendSignInCode(email, await issueCode(email));
-  await audit({ action: "code.sent", subject: email, ...from(req), detail: "sign-in" });
-}
-
 /** Seconds before another code may be mailed to the same address. */
 const RESEND_COOLDOWN_SECONDS = 30;
 
-/**
- * Ask for a sign-in code.
- *
- * Always answers the same thing, and ALWAYS parks the half-finished
- * sign-in in the pending cookie, known address or not, so the next
- * screen is the same for everybody. The work behind it differs, and the
- * caller cannot tell.
- */
-dealerAuthRouter.post("/request", async (req: Request, res: Response) => {
-  const email = String((req.body as { email?: unknown })?.email ?? "").trim().toLowerCase();
-  const same = { sent: true } as const;
+/** An address that may sign in here: invited, set up, not disabled, not staff. */
+async function dealerAccount(email: string) {
+  const row = await getDmUser(email);
+  if (!row || row.authMethod !== "link" || isSuperEmail(email)) return null;
+  return row;
+}
 
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    res.status(400).json({ error: "Enter an email address." });
+/**
+ * Mail the sign-in code. ONLY called once the password has been accepted
+ * (or for a resend of a sign-in that already passed it), so a code never
+ * goes to somebody who has not proved the first factor. Skips silently
+ * inside the cooldown: a resend button is otherwise a way to mail somebody's
+ * inbox in a loop.
+ */
+async function sendLoginCode(req: Request, email: string): Promise<void> {
+  if (await codeSentRecently(email, RESEND_COOLDOWN_SECONDS, "login")) return;
+  await sendSignInCode(email, await issueCode(email, "login"));
+  await audit({ action: "code.sent", subject: email, ...from(req), detail: "sign-in" });
+}
+
+/**
+ * Step one: the password.
+ *
+ * ONE failure message for every way this can go wrong, because separating
+ * them is how somebody learns which addresses have accounts: an address
+ * nobody invited, one that never chose a password, a disabled one, and a
+ * wrong password all read the same and all cost the same time (an
+ * address with nothing to compare against is compared against a throwaway
+ * hash). Only a right password sends the code and parks the sign-in in
+ * the pending cookie, so `/verify` cannot be reached any other way.
+ */
+dealerAuthRouter.post("/login", async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as { email?: unknown; password?: unknown };
+  const email = String(body.email ?? "").trim().toLowerCase();
+  const password = String(body.password ?? "");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || password === "") {
+    res.status(400).json({ error: "Enter your email and password." });
+    return;
+  }
+  const lock = await lockState(email);
+  if (lock.locked) {
+    await audit({ action: "locked.out", subject: email, ...from(req), detail: "password" });
+    res.status(429).json({ error: `Too many attempts. Try again in ${minutesLeft(lock.until)} minutes.` });
     return;
   }
 
-  const lock = await lockState(email);
-  if (lock.locked) {
-    await audit({ action: "locked.out", subject: email, ...from(req), detail: "code request" });
-    res.status(429).json({
-      error: `Too many attempts. Try again in ${minutesLeft(lock.until)} minutes.`,
+  const row = await dealerAccount(email);
+  const stored = row && row.status === "active" ? await getPasswordHash(email) : null;
+  const ok = await verifyPassword(password.slice(0, 1024), stored ?? await dummyHash());
+  if (!row || !stored || !ok) {
+    const why = !row ? "unknown" : row.status !== "active" ? row.status
+      : !stored ? "no password" : "wrong password";
+    await audit({ action: !row ? "login.unknown" : "login.rejected", subject: email, ...from(req), detail: why });
+    res.status(401).json({
+      error: "That email or password is not right. If you have not chosen a password yet, use Forgot password.",
     });
     return;
   }
-  await audit({ action: "login.requested", subject: email, ...from(req) });
 
   try {
-    await sendLoginCodeIfAllowed(req, email);
+    await sendLoginCode(req, email);
   } catch (err) {
-    // A mail failure is ours, not theirs, and saying "sent" when nothing
-    // was sent leaves somebody waiting on an email that is not coming.
     console.error("dealer login mail failed:", err);
     res.status(500).json({ error: "We could not send the email. Tell your MOJO contact." });
     return;
   }
   setPending(res, { email, kind: "login", exp: Date.now() + CODE_TTL_MINUTES * 60_000 });
-  res.json(same);
+  res.json({ sent: true });
+});
+
+/**
+ * Forgot password, and also how an account that predates passwords gets one.
+ *
+ * Answers `{sent:true}` and parks a pending reset for EVERY well-formed
+ * address, so the next screen is the same for everybody. An active invited
+ * account gets a reset code; one still waiting on its invite gets the invite
+ * again; anybody else gets nothing.
+ */
+dealerAuthRouter.post("/forgot", async (req: Request, res: Response) => {
+  const email = String((req.body as { email?: unknown })?.email ?? "").trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    res.status(400).json({ error: "Enter your email address." });
+    return;
+  }
+  const lock = await lockState(email);
+  if (lock.locked) {
+    await audit({ action: "locked.out", subject: email, ...from(req), detail: "reset request" });
+    res.status(429).json({ error: `Too many attempts. Try again in ${minutesLeft(lock.until)} minutes.` });
+    return;
+  }
+  await audit({ action: "login.requested", subject: email, ...from(req) });
+
+  try {
+    const row = await dealerAccount(email);
+    if (!row) {
+      await audit({ action: "login.unknown", subject: email, ...from(req), detail: "reset" });
+    } else if (row.status === "invited") {
+      const t = await issueToken({ email, kind: "invite", ...from(req), bindBrowser: false });
+      await sendInvite(req, email, t.token);
+      await audit({ action: "invite.resent", subject: email, ...from(req) });
+    } else if (row.status === "active") {
+      if (!(await codeSentRecently(email, RESEND_COOLDOWN_SECONDS, "reset"))) {
+        await sendResetCode(email, await issueCode(email, "reset"));
+        await audit({ action: "code.sent", subject: email, ...from(req), detail: "reset" });
+      }
+    }
+  } catch (err) {
+    console.error("dealer reset mail failed:", err);
+    res.status(500).json({ error: "We could not send the email. Tell your MOJO contact." });
+    return;
+  }
+  setPending(res, { email, kind: "reset", exp: Date.now() + CODE_TTL_MINUTES * 60_000 });
+  res.json({ sent: true });
+});
+
+/**
+ * Finish a reset: the emailed code and the new password.
+ *
+ * The password is judged BEFORE the code is spent, so a too-short one costs
+ * nobody a guess. Setting it signs out every session this person already
+ * has, and signs nobody in: the next step is the ordinary two-step sign-in.
+ */
+dealerAuthRouter.post("/reset", async (req: Request, res: Response) => {
+  const p = readPending(req);
+  if (!p || p.kind !== "reset") {
+    res.status(400).json({ error: "That has expired. Start again from Forgot password." });
+    return;
+  }
+  const body = (req.body ?? {}) as { code?: unknown; password?: unknown };
+  const problem = passwordProblem(String(body.password ?? ""), p.email);
+  if (problem) { res.status(400).json({ error: problem, field: "password" }); return; }
+
+  const lock = await lockState(p.email);
+  if (lock.locked) {
+    res.status(429).json({ error: `Too many attempts. Try again in ${minutesLeft(lock.until)} minutes.` });
+    return;
+  }
+  const check = await verifyCode(p.email, String(body.code ?? ""), "reset");
+  if (!check.ok) {
+    await audit({ action: "code.failed", subject: p.email, ...from(req), detail: `reset ${check.reason}` });
+    res.status(400).json({ error: codeMessage(check.reason, check.attemptsLeft), field: "code" });
+    return;
+  }
+  const row = await dealerAccount(p.email);
+  if (!row || row.status !== "active") {
+    res.status(403).json({ error: "That account is not active." });
+    return;
+  }
+  await setPassword(p.email, await hashPassword(String(body.password)), p.email);
+  forgetEpoch(p.email);
+  clearPending(res);
+  await audit({ action: "password.reset", subject: p.email, ...from(req) });
+  res.json({ ok: true });
 });
 
 /**
@@ -381,7 +479,7 @@ dealerAuthRouter.post("/verify", async (req: Request, res: Response) => {
     return;
   }
   await audit({ action: "code.verified", subject: p.email, ...from(req) });
-  await audit({ action: "login.ok", subject: p.email, ...from(req), detail: "emailed code" });
+  await audit({ action: "login.ok", subject: p.email, ...from(req), detail: "password and emailed code" });
   res.json({ ok: true });
 });
 
@@ -427,6 +525,10 @@ dealerAuthRouter.post("/onboard", async (req: Request, res: Response) => {
   const t = (k: string) => String(body[k] ?? "").trim();
 
   const errors = detailErrors(body);
+  const pw = String(body.password ?? "");
+  const pwProblem = passwordProblem(pw, p.email);
+  if (pwProblem) errors.password = pwProblem;
+  else if (pw !== String(body.confirm ?? "")) errors.confirm = "The two passwords do not match.";
   if (Object.keys(errors).length > 0) { res.status(400).json({ errors }); return; }
 
   const row = await activateDmUser({
@@ -437,10 +539,14 @@ dealerAuthRouter.post("/onboard", async (req: Request, res: Response) => {
     phone: t("phone"),
   });
   if (!row) {
-    res.status(409).json({ error: "This account has already been set up. Ask for a sign-in link." });
+    res.status(409).json({ error: "This account has already been set up. Ask your MOJO contact." });
     return;
   }
+  await setPassword(p.email, await hashPassword(pw), p.email);
   await audit({ action: "account.activated", subject: p.email, ...from(req), detail: t("business") });
+  await audit({ action: "password.set", subject: p.email, ...from(req) });
+  // The invite link proved the inbox moments ago, so setting up signs in
+  // without a code. Every sign-in after this one takes password AND code.
   await signIn(res, p.email);
   res.json({ ok: true });
 });
@@ -458,7 +564,7 @@ dealerAuthRouter.post("/resend-code", async (req: Request, res: Response) => {
     return;
   }
   try {
-    await sendLoginCodeIfAllowed(req, p.email);
+    await sendLoginCode(req, p.email);
   } catch {
     res.status(500).json({ error: "We could not send the email. Tell your MOJO contact." });
     return;

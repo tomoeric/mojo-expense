@@ -113,15 +113,15 @@ try {
 
     let allowed = 0;
     for (let i = 0; i < DOOR_LIMITS.requestPerOrigin; i++) {
-      if (door("POST", "/request", IP).passed) allowed++;
+      if (door("POST", "/login", IP).passed) allowed++;
     }
     check(`${DOOR_LIMITS.requestPerOrigin} link requests from one origin are allowed`,
       allowed === DOOR_LIMITS.requestPerOrigin);
-    const blocked = door("POST", "/request", IP);
+    const blocked = door("POST", "/login", IP);
     check("the next one is refused with 429", !blocked.passed && blocked.code === 429);
     check("and says how long to wait", Number(blocked.headers["retry-after"]) > 0);
     check("the message is plain", /Try again in \d+ minutes/.test(String((blocked.body as { error: string }).error)));
-    check("another origin is unaffected", door("POST", "/request", IPS[1]!).passed);
+    check("another origin is unaffected", door("POST", "/login", IPS[1]!).passed);
 
     resetDoorLimits();
     let calls = 0;
@@ -133,7 +133,7 @@ try {
     let through = 0;
     for (let i = 0; i < DOOR_LIMITS.requestPlatform + 20; i++) {
       // A rotating header: every request claims a different origin.
-      if (door("POST", "/request", `198.51.100.${i % 250}.${i}`).passed) through++;
+      if (door("POST", "/login", `198.51.100.${i % 250}.${i}`).passed) through++;
     }
     check("a rotating header is stopped by the platform-wide backstop",
       through === DOOR_LIMITS.requestPlatform, `${through} got through`);
@@ -148,7 +148,7 @@ try {
     await new Promise((r) => { setTimeout(r, 1500); });
     await db().query("DELETE FROM dm_audit WHERE ip = ANY($1::text[])", [IPS]);
     resetDoorLimits();
-    for (let i = 0; i < DOOR_LIMITS.requestPerOrigin + 15; i++) door("POST", "/request", IP);
+    for (let i = 0; i < DOOR_LIMITS.requestPerOrigin + 15; i++) door("POST", "/login", IP);
     await new Promise((r) => { setTimeout(r, 400); });
     const rows = await db().query<{ n: string }>(
       "SELECT count(*) AS n FROM dm_audit WHERE action = 'ratelimit.ip' AND ip = $1", [IP]);

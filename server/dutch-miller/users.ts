@@ -132,6 +132,13 @@ ALTER TABLE dm_users ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
  */
 ALTER TABLE dm_users ADD COLUMN IF NOT EXISTS session_epoch integer NOT NULL DEFAULT 0;
 /**
+ * The invited dealer's password, as a salted scrypt hash (see password.ts).
+ * Deliberately NOT in COLS or in the DmUser shape: nothing that serialises a
+ * user can then carry it, and the only readers are the two functions below.
+ */
+ALTER TABLE dm_users ADD COLUMN IF NOT EXISTS password_hash text;
+ALTER TABLE dm_users ADD COLUMN IF NOT EXISTS password_set_at timestamptz;
+/**
  * The named role this person holds. Pages come from it, not from the row.
  *
  * The pages column above is the legacy per-person list and is no longer
@@ -633,4 +640,56 @@ export async function noteDmSeen(email: string): Promise<void> {
   await ensure();
   await db().query("UPDATE dm_users SET last_seen_at = now() WHERE email = $1", [clean(email)])
     .catch(() => {});
+}
+
+
+/* ------------------------------------------------------------------ *
+ * Passwords (invited dealer accounts only; see password.ts)
+ * ------------------------------------------------------------------ */
+
+/** The stored hash, or null when there is no such person or no password. */
+export async function getPasswordHash(email: string): Promise<string | null> {
+  await ensure();
+  const { rows } = await db().query<{ password_hash: string | null }>(
+    "SELECT password_hash FROM dm_users WHERE email = $1", [clean(email)]);
+  return rows[0]?.password_hash ?? null;
+}
+
+/**
+ * Set a password, and sign out every session this person already has.
+ *
+ * A changed password that leaves an old session alive protects nobody: the
+ * point of changing it is usually that somebody else might have it. The
+ * CALLER must `forgetEpoch(email)` (auth/index.ts) so it bites at once; this
+ * module cannot import it without a cycle.
+ */
+export async function setPassword(email: string, passwordHash: string, by: string): Promise<boolean> {
+  await ensure();
+  const { rowCount } = await db().query(
+    `UPDATE dm_users
+        SET password_hash = $2, password_set_at = now(), session_epoch = session_epoch + 1,
+            updated_at = now(), updated_by = $3
+      WHERE email = $1`,
+    [clean(email), passwordHash, by]);
+  return (rowCount ?? 0) > 0;
+}
+
+/** An administrator's "they must choose a new one": no password, no sessions. */
+export async function clearPassword(email: string, by: string): Promise<boolean> {
+  await ensure();
+  const { rowCount } = await db().query(
+    `UPDATE dm_users
+        SET password_hash = NULL, password_set_at = NULL, session_epoch = session_epoch + 1,
+            updated_at = now(), updated_by = $2
+      WHERE email = $1`,
+    [clean(email), by]);
+  return (rowCount ?? 0) > 0;
+}
+
+/** Whether a password exists, for the Users list; never the hash itself. */
+export async function passwordSetAt(email: string): Promise<Date | null> {
+  await ensure();
+  const { rows } = await db().query<{ password_set_at: Date | null }>(
+    "SELECT password_set_at FROM dm_users WHERE email = $1", [clean(email)]);
+  return rows[0]?.password_set_at ?? null;
 }

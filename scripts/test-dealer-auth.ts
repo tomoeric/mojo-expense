@@ -204,7 +204,7 @@ try {
       "x-forwarded-for": "198.51.100.7, 203.0.113.1, 10.0.0.1",
       "user-agent": "curl/8.4.0",
     },
-    path: "/request",
+    path: "/login",
     method: "POST",
   });
   check("the client is the FIRST hop", meta.ip === "198.51.100.7", meta.ip);
@@ -212,7 +212,7 @@ try {
     meta.forwarded.split(",").length === 3, meta.forwarded);
   check("a single hop is not repeated as a chain",
     requestMeta({ headers: { "x-forwarded-for": "198.51.100.7" } }).forwarded === "");
-  check("what was reached for", meta.path === "POST /request", meta.path);
+  check("what was reached for", meta.path === "POST /login", meta.path);
   check("and what claimed to be asking", meta.userAgent === "curl/8.4.0");
   check("no headers at all is empty, not a crash",
     requestMeta({ headers: {} }).userAgent === "");
@@ -221,7 +221,7 @@ try {
   const detailed = (await listSecurityLog({ days: 1, limit: 100 }))
     .find((e) => e.action === "code.failed" && e.subject === LOCKED);
   check("…and all of it survives the round trip",
-    detailed?.userAgent === "curl/8.4.0" && detailed?.path === "POST /request"
+    detailed?.userAgent === "curl/8.4.0" && detailed?.path === "POST /login"
       && (detailed?.forwarded ?? "").includes("203.0.113.1"),
     JSON.stringify({ ua: detailed?.userAgent, p: detailed?.path }));
 

@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useAuth } from "@/lib/api";
 import {
-  DealerContinue, DealerSignIn, DealerVerify, DealerWelcome,
+  DealerContinue, DealerForgot, DealerReset, DealerSignIn, DealerVerify, DealerWelcome,
 } from "@/pages/dealer-access";
 import { SignIn } from "@/components/sign-in";
 // The signed-in app is most of the code in this bundle, and a signed-out
@@ -56,6 +56,8 @@ export function App() {
     if (where === "welcome") return <DealerWelcome />;
     if (where === "continue") return <DealerContinue />;
     if (where === "verify") return <DealerVerify />;
+    if (where === "forgot") return <DealerForgot />;
+    if (where === "reset") return <DealerReset />;
     if (where === "signin") return <DealerSignIn />;
     return <SignIn authConfigured />;
   }

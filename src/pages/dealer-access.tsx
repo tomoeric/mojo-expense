@@ -5,9 +5,10 @@ import { ArrowRight, Building2, Check, Loader2, Mail, ShieldCheck } from "lucide
 /**
  * The dealer door: the three screens somebody sees before they are signed in.
  *
- *   Ask for a code   — one field, and the same answer every time.
- *   Enter code       — the six digits from the email, every sign-in.
- *   Set up account   — after an invite link, first time only.
+ *   Sign in          — email and password (on the main card, sign-in.tsx).
+ *   Enter code       — the six digits we email after a right password.
+ *   Forgot / Reset   — an emailed code, then a new password.
+ *   Set up account   — after an invite link: details and a password.
  *
  * Nothing here is told whether an address exists. The copy says "if that
  * address has access" and means it: the server behaves the same either
@@ -51,7 +52,7 @@ export function DealerSignIn() {
  * Set up the account, after an invite
  * ------------------------------------------------------------------ */
 
-type Pending = { email: string | null; kind: "invite" | "login" | null };
+type Pending = { email: string | null; kind: "invite" | "login" | "reset" | null };
 
 function usePending(): { pending: Pending | null; loading: boolean } {
   const [pending, setPending] = useState<Pending | null>(null);
@@ -126,7 +127,9 @@ export function DealerContinue() {
 export function DealerWelcome() {
   const { pending, loading } = usePending();
   const { go, busy: starting, done: started, error: startError } = useContinue();
-  const [form, setForm] = useState({ firstName: "", lastName: "", business: "", phone: "" });
+  const [form, setForm] = useState({
+    firstName: "", lastName: "", business: "", phone: "", password: "", confirm: "",
+  });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -147,8 +150,8 @@ export function DealerWelcome() {
           </p>
           <p className="mt-1 mb-4 text-sm text-muted-foreground">
             For <strong className="text-foreground">{pending.email}</strong>. A few details
-            and you are in — there is nothing else to confirm, because this link came to
-            your inbox.
+            and a password, and you are in. This link came to your inbox, so there is
+            no code to type this one time.
           </p>
           {startError && <p role="alert" className="mb-3 text-sm text-red-600">{startError}</p>}
           <button type="button" disabled={starting} onClick={go} className={primary} style={primaryStyle}>
@@ -217,9 +220,31 @@ export function DealerWelcome() {
             </div>
           ))}
 
+          {([
+            ["password", "Choose a password", "At least 12 characters. A phrase is easier to remember than symbols."],
+            ["confirm", "Type it again", ""],
+          ] as const).map(([k, lbl, hint]) => (
+            <div key={k}>
+              <label htmlFor={k} className="mb-1 block text-xs text-muted-foreground">{lbl}</label>
+              <input
+                id={k}
+                type="password"
+                autoComplete="new-password"
+                value={form[k]}
+                onChange={(e) => setForm((v) => ({ ...v, [k]: e.target.value }))}
+                className={`${input} ${errors[k] ? "border-red-500" : ""}`}
+              />
+              {hint && !errors[k] && <p className="mt-1 text-[11px] text-slate-400">{hint}</p>}
+              {errors[k] && <p role="alert" className="mt-1 text-xs text-red-600">{errors[k]}</p>}
+            </div>
+          ))}
         </div>
 
         {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
+
+        <p className="mt-3 text-[11px] text-slate-400">
+          From now on you sign in with this password and a code we email you.
+        </p>
 
         <button type="submit" disabled={busy} className={`${primary} mt-4`} style={primaryStyle}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
@@ -270,12 +295,10 @@ export function DealerVerify() {
           <Mail className="h-4 w-4 shrink-0" />
           Check your email
         </p>
-        {/* Neutral on purpose: the same words whether or not the address has
-            access, or this screen becomes a way to find out who does. */}
         <p className="mt-1 mb-4 text-sm text-muted-foreground">
-          If <strong className="text-foreground">{pending.email}</strong> has access, a
-          6-digit code is on its way. Enter it to sign in. It works once and expires in
-          15 minutes.
+          Your password was right. We emailed a 6-digit code to{" "}
+          <strong className="text-foreground">{pending.email}</strong>. It works once
+          and expires in 15 minutes.
         </p>
         <input
           autoFocus
@@ -293,11 +316,9 @@ export function DealerVerify() {
           {busy ? "Checking…" : "Sign in"}
         </button>
         <ResendCode done={resent} onDone={() => setResent(true)} />
-        {/* For the person who mistyped their address, who is told nothing. */}
         <p className="mt-3 text-xs text-muted-foreground">
-          No code after a few minutes?  Check the spelling of your address, or contact your
-          MOJO contact.{" "}
-          <a href="/#/signin" className="text-sky-600 hover:underline">Use a different address</a>
+          No code after a few minutes? Check your spam folder, or ask your MOJO contact.{" "}
+          <a href="/#/signin" className="text-sky-600 hover:underline">Start over</a>
         </p>
       </form>
     </Frame>
@@ -307,7 +328,7 @@ export function DealerVerify() {
 function ResendCode({ onDone, done }: { onDone: () => void; done: boolean }) {
   const [busy, setBusy] = useState(false);
   // The wait is on this side only. The server holds back a second code
-  // silently, because telling it apart would say whether the address exists.
+  // silently, because showing it would say whether the address has a code.
   const [wait, setWait] = useState(30);
   useEffect(() => {
     if (wait <= 0) return;
@@ -315,20 +336,23 @@ function ResendCode({ onDone, done }: { onDone: () => void; done: boolean }) {
     return () => clearTimeout(t);
   }, [wait]);
   return (
-    <p className="mt-3 text-xs text-muted-foreground">
-      {done && wait > 0 ? "A new code is on its way." : (
-        <button
-          type="button"
-          disabled={busy || wait > 0}
-          onClick={() => {
-            setBusy(true);
-            void fetch("/api/dm-auth/resend-code", { method: "POST" })
-              .then(() => { onDone(); setWait(30); }).finally(() => setBusy(false));
-          }}
-          className="text-sky-600 hover:underline disabled:opacity-50"
-        >
-          {busy ? "Sending…" : wait > 0 ? `Send a new code in ${wait}s` : "Send me a new code"}
-        </button>
+    <p className="mt-3 text-xs text-muted-foreground" aria-live="polite">
+      {done && wait > 0 ? "A new code has been sent. Check your email." : (
+        <>
+          Didn't receive a code?{" "}
+          <button
+            type="button"
+            disabled={busy || wait > 0}
+            onClick={() => {
+              setBusy(true);
+              void fetch("/api/dm-auth/resend-code", { method: "POST" })
+                .then(() => { onDone(); setWait(30); }).finally(() => setBusy(false));
+            }}
+            className="font-semibold text-sky-600 hover:underline disabled:font-normal disabled:text-slate-400 disabled:no-underline"
+          >
+            {busy ? "Sending…" : wait > 0 ? `Resend code in ${wait}s` : "Resend code"}
+          </button>
+        </>
       )}
     </p>
   );
@@ -345,6 +369,147 @@ function Expired() {
         </p>
         <a href="/#/signin" className={`${primary} mt-4`} style={primaryStyle}>Back to sign in</a>
       </div>
+    </Frame>
+  );
+}
+
+
+/* ------------------------------------------------------------------ *
+ * Forgot password, and choosing a new one
+ * ------------------------------------------------------------------ */
+
+/** Ask for a reset code. The same next screen for every address. */
+export function DealerForgot() {
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const ask = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/dm-auth/forgot", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const body = await res.json();
+      if (!res.ok) { setError(body.error ?? "Something went wrong."); return; }
+      window.location.hash = "/reset";
+    } catch {
+      setError("Could not reach the server. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Frame>
+      <form className={card} onSubmit={(e) => { e.preventDefault(); void ask(); }}>
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <ShieldCheck className="h-4 w-4 shrink-0" />
+          Forgot your password?
+        </p>
+        <p className="mt-1 mb-4 text-sm text-muted-foreground">
+          Enter your email and we will send a code to choose a new one. This is also how
+          to choose a password if you have not set one yet.
+        </p>
+        <input
+          type="email"
+          autoComplete="username"
+          autoFocus
+          aria-label="Email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@dealership.com"
+          className={input}
+        />
+        {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+        <button type="submit" disabled={busy || !email.includes("@")} className={`${primary} mt-4`} style={primaryStyle}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+          {busy ? "Sending…" : "Send reset code"}
+        </button>
+        <p className="mt-3 text-xs text-muted-foreground">
+          <a href="/#/signin" className="text-sky-600 hover:underline">Back to sign in</a>
+        </p>
+      </form>
+    </Frame>
+  );
+}
+
+/** The emailed code and a new password. Signs nobody in; sign in afterwards. */
+export function DealerReset() {
+  const { pending, loading } = usePending();
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  if (loading) return <Frame><p className="text-center text-sm text-muted-foreground">Loading…</p></Frame>;
+  if (!pending?.email || pending.kind !== "reset") return <Expired />;
+
+  const submit = async () => {
+    setError("");
+    if (password !== confirm) { setError("The two passwords do not match."); return; }
+    setBusy(true);
+    try {
+      const res = await fetch("/api/dm-auth/reset", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code, password }),
+      });
+      const body = await res.json();
+      if (!res.ok) { setError(body.error ?? "Something went wrong."); return; }
+      window.location.hash = "/signin?reset=1";
+    } catch {
+      setError("Could not reach the server. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Frame>
+      <form className={card} onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <Mail className="h-4 w-4 shrink-0" />
+          Check your email
+        </p>
+        <p className="mt-1 mb-4 text-sm text-muted-foreground">
+          If <strong className="text-foreground">{pending.email}</strong> has access, a
+          6-digit code is on its way. Enter it with the new password you want. The code
+          works once and expires in 15 minutes.
+        </p>
+        <input
+          autoFocus
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          aria-label="6-digit code"
+          value={code}
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          placeholder="000000"
+          className={`${input} font-mono text-lg tracking-[.3em]`}
+        />
+        <label htmlFor="np" className="mb-1 mt-3 block text-xs text-muted-foreground">New password</label>
+        <input id="np" type="password" autoComplete="new-password" value={password}
+          onChange={(e) => setPassword(e.target.value)} className={input} />
+        <p className="mt-1 text-[11px] text-slate-400">
+          At least 12 characters. A phrase is easier to remember than symbols.
+        </p>
+        <label htmlFor="np2" className="mb-1 mt-3 block text-xs text-muted-foreground">Type it again</label>
+        <input id="np2" type="password" autoComplete="new-password" value={confirm}
+          onChange={(e) => setConfirm(e.target.value)} className={input} />
+        {error && <p role="alert" className="mt-2 text-sm text-red-600">{error}</p>}
+        <button type="submit" disabled={busy || code.length < 6 || password === ""}
+          className={`${primary} mt-4`} style={primaryStyle}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+          {busy ? "Saving…" : "Set password"}
+        </button>
+        <p className="mt-3 text-xs text-muted-foreground">
+          <a href="/#/signin" className="text-sky-600 hover:underline">Back to sign in</a>
+        </p>
+      </form>
     </Frame>
   );
 }

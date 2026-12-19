@@ -13,7 +13,7 @@ import {
   DM_GRANTS, DM_PAGES, assertEmail, canAdminister, checkReviewer, dmAccessFor,
   getDmUser, isDmPage, isStaff,
   isSuperEmail, listDmUsers, removeDmUser, revokeDmSessions, saveDmUser, superEmails,
-  setDmUserEnabled, staffDomainList,
+  setDmUserEnabled, staffDomainList, clearPassword,
   type DmPageKey, type DmRole, type StoredRole,
 } from "./users.js";
 import {
@@ -989,6 +989,26 @@ dutchMillerRouter.post("/users/:email/revoke", requireDmAdmin, async (req: Reque
   await revokeDmSessions(email);
   forgetEpoch(email);
   await audit({ action: "sessions.revoked", subject: email, actor: actor(req) });
+  res.json({ users: await listDmUsers() });
+});
+
+/**
+ * Require a new password: they have forgotten it, or it may be known to
+ * somebody else. Clears it and signs them out everywhere; they choose a new
+ * one through "Forgot password". Link-door accounts only, because a Microsoft
+ * account has no password here to clear.
+ */
+dutchMillerRouter.post("/users/:email/password/clear", requireDmAdmin, async (req: Request, res: Response) => {
+  const email = String(req.params.email ?? "").toLowerCase();
+  const row = await getDmUser(email);
+  if (!row || row.authMethod !== "link") {
+    res.status(404).json({ error: "No such account." });
+    return;
+  }
+  await clearPassword(email, actor(req));
+  forgetEpoch(email);
+  await audit({ action: "password.cleared", subject: email, actor: actor(req) });
+  emitChange("users");
   res.json({ users: await listDmUsers() });
 });
 
