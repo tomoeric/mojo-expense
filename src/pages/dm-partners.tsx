@@ -359,6 +359,130 @@ function AddAccount({
   );
 }
 
+type GroupSettingsData = {
+  placement: { set: boolean; value: "inside" | "outside" };
+  access: { set: boolean; active: boolean; reason: string };
+};
+
+/**
+ * What a group holds for its entities.
+ *
+ * A group cannot be opened as a workplace, so this is the only place
+ * its shared settings can be set. Each is either SET on the group (every
+ * entity that has not set its own follows it) or NOT SET (they follow the
+ * platform default). Nothing is copied into an entity.
+ */
+function GroupSettings({ group }: { group: PartnerAccount }) {
+  const qc = useQueryClient();
+  const key = ["dm-group-settings", group.id];
+  const q = useQuery({
+    queryKey: key,
+    queryFn: async () => {
+      const res = await fetch(`/api/dutch-miller/accounts/${group.id}/group-settings`);
+      if (!res.ok) throw new Error("Could not read the group settings.");
+      return (await res.json()) as GroupSettingsData;
+    },
+  });
+  const [why, setWhy] = useState("");
+  const [err, setErr] = useState("");
+  const save = useMutation({
+    mutationFn: async (body: unknown) => {
+      const res = await fetch(`/api/dutch-miller/accounts/${group.id}/group-settings`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error ?? "Could not save it.");
+      return out as GroupSettingsData;
+    },
+    onSuccess: (d) => { setErr(""); qc.setQueryData(key, d); },
+    onError: (e) => setErr((e as Error).message),
+  });
+  const d = q.data;
+  const pill = (on: boolean) => `rounded-md border px-2.5 py-1 text-xs font-semibold ${on
+    ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-border"}`;
+  return (
+    <div className="rounded-lg border border-border p-3" data-testid="group-settings">
+      <p className="text-sm font-semibold">Group settings</p>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Shared by every entity in this group that has not set its own. An entity that has
+        keeps its own value; clearing one here puts the group back on the platform default.
+      </p>
+      {q.isLoading && <p className="mt-2 text-xs text-muted-foreground">Loading…</p>}
+      {q.isError && <p className="mt-2 text-xs text-destructive">{(q.error as Error).message}</p>}
+      {d && (
+        <div className="mt-3 space-y-4">
+          <div>
+            <p className="text-xs font-semibold">
+              RFID sticker placement{" "}
+              <span className="font-normal text-muted-foreground">
+                {d.placement.set ? "set on this group" : "not set (platform default: inside)"}
+              </span>
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-2">
+              {(["inside", "outside"] as const).map((v) => (
+                <button key={v} type="button" disabled={save.isPending}
+                  aria-pressed={d.placement.set && d.placement.value === v}
+                  onClick={() => save.mutate({ placement: v })}
+                  className={pill(d.placement.set && d.placement.value === v)}>
+                  {v === "inside" ? "Inside the glass" : "Outside the glass"}
+                </button>
+              ))}
+              {d.placement.set && (
+                <button type="button" disabled={save.isPending}
+                  onClick={() => save.mutate({ placement: null })}
+                  className="rounded-md border border-border px-2.5 py-1 text-xs">
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+          <div>
+            <p className="text-xs font-semibold">
+              Partner access (emailed-link door){" "}
+              <span className="font-normal text-muted-foreground">
+                {d.access.set
+                  ? (d.access.active ? "set on this group: open" : "set on this group: paused")
+                  : "not set (platform default: open)"}
+              </span>
+            </p>
+            {d.access.set && !d.access.active && d.access.reason && (
+              <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">{d.access.reason}</p>
+            )}
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <button type="button" disabled={save.isPending}
+                aria-pressed={d.access.set && d.access.active}
+                onClick={() => save.mutate({ access: { active: true } })}
+                className={pill(d.access.set && d.access.active)}>Open</button>
+              <input value={why} onChange={(e) => setWhy(e.target.value)}
+                aria-label="Why partner access is paused"
+                placeholder="Why pause it? (shown to dealers)"
+                className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs" />
+              <button type="button" disabled={save.isPending || why.trim().length < 5}
+                aria-pressed={d.access.set && !d.access.active}
+                onClick={() => save.mutate({ access: { active: false, reason: why } })}
+                className={pill(d.access.set && !d.access.active)}>Pause</button>
+              {d.access.set && (
+                <button type="button" disabled={save.isPending}
+                  onClick={() => save.mutate({ access: null })}
+                  className="rounded-md border border-border px-2.5 py-1 text-xs">
+                  Clear
+                </button>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Pausing shuts the emailed-link door for every entity that follows the group.
+              MOJO staff keep working.
+            </p>
+          </div>
+          {err && <p className="text-xs text-destructive">{err}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Rename a partner, or switch it off.
  *
@@ -493,6 +617,8 @@ function ManageAccount({
             </button>
           </div>
         </div>
+
+        {hasEntities && <GroupSettings group={account} />}
 
         <div className="rounded-lg border border-border p-3">
           <p className="text-sm font-semibold">Group</p>

@@ -781,12 +781,18 @@ first group, with three separate legal entities beneath it.
   The account id never changes, so a rename or path change moves no records.
 - `scripts/test-entity-groups.ts` (model, sections 10 and 11 cover the
   deactivation guard and the path change) and `scripts/test-group-routes.ts`
-  (HTTP: group refused, alias scoped, route is account-admin only). NOT built or
-  not covered: a screen to set group-level shared settings (the inheritance still
-  works server-side, but a group can no longer be opened to set them, so
-  nothing can be set at group level from the UI now); the reset buttons over
-  HTTP; a browser pass over the partner list, Manage dialog and the path-forward
-  redirect.
+  (HTTP: group refused, alias scoped, route is account-admin only). NOT covered:
+  the entity-level reset buttons over HTTP; the path-forward redirect in a browser.
+- **Group settings (2026-12-19)**: a group cannot be opened as a workplace, so its
+  shared settings are set from **Partner Accounts > Manage on the group**
+  (`GroupSettings` in `dm-partners.tsx`), account administrator only. Two
+  settings, both written on the GROUP's own account id and read by every entity
+  that has not set its own (`readInherited`, never copied down): **sticker
+  placement** and the **partner-access switch**. Routes:
+  `GET/POST /accounts/:id/group-settings` (`requireSuperTo`; 404 for anything
+  that is not a group; a value of `null` clears it back to the platform default;
+  pausing needs a reason). Each change is audited with the group slug. Tests:
+  `test-entity-users.ts` section 6 (HTTP) and `test-users-ui.ts` (browser).
 
 ### Users & Access inside an entity (owner, 2026-12-19)
 
@@ -812,10 +818,12 @@ first group, with three separate legal entities beneath it.
 - **Rail**: an admin-only "Administration" divider with "Users & Access" at the
   foot of each partner's rail, route `#/admin/partner-users`, only when a partner path is
   in the URL. The user-icon menu still offers the platform page at `#/admin/users`.
-- **The Manage menu in the Users list is FIXED to the window** (placed from the button's rectangle, opens upward when there is no room below, scrolls inside itself). It was absolutely positioned inside the list's scroll box and a row near the bottom opened a menu that was clipped and unreachable. Not browser-tested here.
+- **The Manage menu in the Users list is FIXED to the window** (placed from the button's rectangle, opens upward when there is no room below, scrolls inside itself). It was absolutely positioned inside the list's scroll box and a row near the bottom opened a menu that was clipped and unreachable. Browser-tested in `scripts/test-users-ui.ts` (last row of a 14-person list in a 640px window: the menu opens fully inside it).
 - Test: `scripts/test-entity-users.ts` (HTTP; direct, group-held, mark, other
-  entity, the action guard, the platform list). NOT built: a browser pass over the
-  new rail item; the group-settings screen.
+  entity, the action guard, the platform list) and `scripts/test-users-ui.ts`
+  (browser, needs a build: the rail page lists only that partner's people and
+  names it, the Manage menu on the last row stays inside the window, group
+  settings save and clear, no console errors).
 
 ### Two switches, and they are not the same
 

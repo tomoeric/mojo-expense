@@ -153,11 +153,33 @@ try {
   check("their role cannot be changed from inside one entity", roleChange.status === 403, String(roleChange.status));
   const byOwner = await call("POST", `/api/dutch-miller/users/${encodeURIComponent(P.both)}/revoke`, OWNER, { slug: "eu-one" });
   check("the account administrator may, anywhere", byOwner.status === 200, String(byOwner.status));
+
+  console.log("\n6. Group settings are the account administrator's alone");
+  const gs = `/api/dutch-miller/accounts/${g.account.id}/group-settings`;
+  const gsAdmin = await call("GET", gs, EADMIN, { slug: "eu-one" });
+  check("an entity admin cannot read a group's settings", gsAdmin.status === 403, String(gsAdmin.status));
+  const gsAdminSet = await call("POST", gs, EADMIN, { slug: "eu-one", body: { placement: "outside" } });
+  check("…or change them", gsAdminSet.status === 403, String(gsAdminSet.status));
+  const gsEntity = await call("GET", `/api/dutch-miller/accounts/${e1.account.id}/group-settings`, OWNER);
+  check("an entity is not a group: no settings there", gsEntity.status === 404, String(gsEntity.status));
+  const gsBad = await call("POST", gs, OWNER, { body: { placement: "sideways" } });
+  check("a bad placement is refused", gsBad.status === 400, String(gsBad.status));
+  const gsNoWhy = await call("POST", gs, OWNER, { body: { access: { active: false, reason: "" } } });
+  check("pausing without a reason is refused", gsNoWhy.status === 400, String(gsNoWhy.status));
+  const gsSet = await call("POST", gs, OWNER, { body: { placement: "outside" } });
+  check("the owner can set it", gsSet.status === 200 && (gsSet.body.placement as { set: boolean }).set === true, String(gsSet.status));
+  const { getPlacement } = await import("../server/dutch-miller/settings.js");
+  const followed = await getPlacement(e1.account.id);
+  check("an entity with no value of its own follows the group", followed.placement === "outside" && followed.source === "group");
+  const gsClear = await call("POST", gs, OWNER, { body: { placement: null } });
+  check("clearing returns it to the default", gsClear.status === 200 && (gsClear.body.placement as { set: boolean }).set === false);
+  check("…and the entity follows that", (await getPlacement(e1.account.id)).source === "default");
 } finally {
   for (const m of emails) {
     await forgetAccountAccess(m).catch(() => undefined);
     await db().query("DELETE FROM dm_users WHERE email = $1", [m]).catch(() => undefined);
   }
+  await db().query("DELETE FROM dm_settings WHERE account_id = ANY($1)", [ids]).catch(() => undefined);
   await db().query("DELETE FROM dm_audit WHERE account_id = ANY($1)", [ids]).catch(() => undefined);
   await db().query("DELETE FROM dm_accounts WHERE id = ANY($1)", [ids]).catch(() => undefined);
   server.close();

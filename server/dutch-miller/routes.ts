@@ -2996,6 +2996,91 @@ dutchMillerRouter.post("/account/reset", requireSuperTo("switch partner access")
     res.json(out);
   });
 
+/**
+ * Group settings: what a group holds for its entities.
+ *
+ * A group cannot be opened as a workplace, so these two settings (the
+ * sticker placement and the partner-access switch) had no screen. They
+ * are written on the GROUP's own account id and read by every entity
+ * that has not set its own (`readInherited`), so nothing is copied down.
+ * Account administrator only: it reaches every entity under the group.
+ * `null` clears a value, which puts the group back on the platform default.
+ */
+async function groupOf(req: Request, res: Response) {
+  const id = String(req.params.id ?? "");
+  const g = await getAccount(id);
+  if (!g || (await childrenOf(g.id)).length === 0) {
+    res.status(404).json({ error: "No such group." });
+    return null;
+  }
+  return g;
+}
+
+async function groupSettings(groupId: string) {
+  const [pl, door] = await Promise.all([getPlacement(groupId), getAccountState(groupId)]);
+  return {
+    placement: { set: pl.source === "entity", value: pl.placement },
+    access: { set: door.source === "entity", active: door.active, reason: door.reason },
+  };
+}
+
+dutchMillerRouter.get("/accounts/:id/group-settings",
+  requireSuperTo("see group settings"),
+  async (req: Request, res: Response) => {
+    const g = await groupOf(req, res);
+    if (!g) return;
+    res.json(await groupSettings(g.id));
+  });
+
+dutchMillerRouter.post("/accounts/:id/group-settings",
+  requireSuperTo("change group settings"),
+  async (req: Request, res: Response) => {
+    const g = await groupOf(req, res);
+    if (!g) return;
+    const b = (req.body ?? {}) as { placement?: unknown; access?: unknown };
+    try {
+      if (b.placement !== undefined) {
+        if (b.placement === null) {
+          await resetPlacement(g.id);
+        } else if (isPlacement(b.placement)) {
+          await setPlacement(b.placement, actor(req), g.id);
+        } else {
+          res.status(400).json({ error: "Choose inside or outside." });
+          return;
+        }
+        await audit({
+          action: "notify.changed", ...who(req), accountId: g.id,
+          detail: b.placement === null
+            ? `group ${g.slug}: RFID placement cleared (entities follow the default)`
+            : `group ${g.slug}: RFID placement set to ${String(b.placement)} the glass`,
+        });
+      }
+      if (b.access !== undefined) {
+        if (b.access === null) {
+          await resetAccountState(g.id);
+        } else {
+          const a = b.access as { active?: unknown; reason?: unknown };
+          await setAccountState(a.active === true, String(a.reason ?? ""), actor(req), g.id);
+        }
+        await audit({
+          action: "account.updated", ...who(req), accountId: g.id,
+          subject: `${g.slug}-partner-access`,
+          detail: b.access === null
+            ? `group ${g.slug}: partner access cleared (entities follow the default)`
+            : (b.access as { active?: unknown }).active === true
+              ? `group ${g.slug}: partner access switched ON`
+              : `group ${g.slug}: partner access switched OFF for entities that follow it`,
+        });
+      }
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
+      return;
+    }
+    emitChange("settings");
+    emitChange("signups");
+    res.json(await groupSettings(g.id));
+  });
+
 /** May this person sign a vendor off? Granted per role, plus the owner. */
 async function canApproveVendors(req: Request): Promise<boolean> {
   const real = req.viewingAs?.real ?? req.user;
