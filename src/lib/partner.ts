@@ -81,6 +81,12 @@ export function installPartnerHeader(): void {
     const headers = new Headers(init?.headers ?? (
       input instanceof Request ? input.headers : undefined));
     if (!headers.has("x-partner-account")) headers.set("x-partner-account", slug);
+    // The rail's partner-only Users page asks for the partner's people; the
+    // user-icon Users page does not, and stays the platform list for the
+    // account administrator. Read from the address, like the slug.
+    if (window.location.hash.replace(/^#\/?/, "").startsWith("admin/partner-users")) {
+      headers.set("x-users-scope", "partner");
+    }
     return original(input, { ...init, headers });
   };
 }

@@ -54,10 +54,11 @@ const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 type Answer = { status: number; body: Record<string, unknown> };
 const call = async (
   method: "GET" | "POST" | "DELETE", path: string, email: string,
-  opts: { slug?: string; body?: unknown } = {},
+  opts: { slug?: string; body?: unknown; scope?: boolean } = {},
 ): Promise<Answer> => {
   const headers: Record<string, string> = { cookie: cookie(email) };
   if (opts.slug) headers["x-partner-account"] = opts.slug;
+  if (opts.scope) headers["x-users-scope"] = "partner";
   if (opts.body !== undefined) headers["content-type"] = "application/json";
   const res = await fetch(base + path, {
     method, headers,
@@ -94,8 +95,8 @@ try {
   await saveDmUser({ email: P.mark, roleKey: DEFAULT_ROLE, by: OWNER, byRole: "super" as never, allAccounts: true });
   void owner;
 
-  const listed = async (who: string, slug?: string) => {
-    const r = await call("GET", "/api/dutch-miller/people", who, slug ? { slug } : {});
+  const listed = async (who: string, slug?: string, scope = false) => {
+    const r = await call("GET", "/api/dutch-miller/people", who, slug ? { slug, scope } : {});
     const people = (r.body.people ?? []) as { email: string }[];
     return { status: r.status, set: new Set(people.map((p) => p.email)), body: r.body };
   };
@@ -111,7 +112,7 @@ try {
   check("the pinned account administrator is not listed", !one.set.has(OWNER));
 
   console.log("2. Inside entity two it is the mirror");
-  const two = await listed(OWNER, "eu-two");
+  const two = await listed(OWNER, "eu-two", true);
   check("entity two lists its own", two.set.has(P.other) && two.set.has(P.both) && two.set.has(P.group));
   check("…and not entity one's", !two.set.has(P.direct));
 
@@ -124,8 +125,8 @@ try {
   const both = rows.find((r) => r.email === P.both);
   check("a person's row does not name the OTHER entity", !!both && !both.accounts.includes(e2.account.id));
 
-  console.log("4. Outside any partner, the full list (account administrator)");
-  const all = await listed(OWNER);
+  console.log("4. The account administrator gets the platform list, even inside a partner, unless the partner page asks");
+  const all = await listed(OWNER, "eu-one");
   check("everybody is there", all.set.has(P.direct) && all.set.has(P.other) && all.set.has(P.mark), JSON.stringify([...all.set]) + " " + all.status);
 
   console.log("5. What an entity administrator may act on");
