@@ -19,6 +19,7 @@ import { DmSecurityPage } from "@/pages/dm-security";
 import { DmSettingsPage } from "@/pages/dm-settings";
 import { DmAccountSettingsPage, DmPartnersPage } from "@/pages/dm-partners";
 import { DmRegistrationPage } from "@/pages/dm-registration";
+import { DmDocumentsPage } from "@/pages/dm-documents";
 import { AddPage } from "@/components/add-page";
 import { DmTemplatePage } from "@/pages/dm-template";
 import { openAccount, slugInPath } from "@/lib/partner";
@@ -569,6 +570,7 @@ export function DutchMillerApp({
 
           {access && route === "account-registration" && held("account-registration")
             && <DmRegistrationPage />}
+          {access && route === "documents" && held("documents") && <DmDocumentsPage />}
           {access && route === "vendors" && held("vendors") && <DmVendorsPage />}
           {access && route === "rfid-instructions" && (
             <DmRfidInstructionsPage isAdmin={dmAdmin} />

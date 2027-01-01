@@ -168,6 +168,13 @@ export const EVENT_META = {
   "business.document": M("business", "succeeded", "low",
     "A proof-of-business document was requested, uploaded, opened or decided", true),
 
+  /* ---- Documents ---- */
+  "document.uploaded": M("business", "succeeded", "low", "A file was uploaded to Documents"),
+  "document.opened": M("business", "succeeded", "low", "A file in Documents was downloaded"),
+  "document.archived": M("business", "succeeded", "medium",
+    "A file in Documents was archived (kept, and hidden from everybody but administrators)", true),
+  "document.restored": M("business", "succeeded", "low", "An archived file was brought back", true),
+
   /* ---- Looking through somebody else's eyes ---- */
   "viewas.started": M("access", "succeeded", "medium",
     "An administrator started viewing the app as somebody else", true),

@@ -178,6 +178,38 @@ deployment.
   interface changes presentation only. Whatever it protected is enforced on
   the server, or it is not enforced.
 
+## Documents: each site's own files (owner, 2027-01-01)
+
+`server/dutch-miller/documents.ts`, page `src/pages/dm-documents.tsx`, grant `documents`.
+
+- **One page in the shared base rail** (`BASE` row `documents`, position 25), so every
+  site has it, including every one created later, with no per-account copy. The
+  insert runs on every boot, so existing sites got it on deploy.
+- **The bytes are in Postgres** (`dm_documents.bytes`), not on a disk the deployment rebuilds.
+- **The account is part of every lookup.** Another site's id answers 404, exactly as an id
+  that never existed. Tested over HTTP in `test-documents.ts`.
+- **Nothing is ever deleted.** "Delete" is an archive: `archived_at/by/note`, a reason of at
+  least 5 characters enforced in the model. `documents.ts` issues no `DELETE` (a test greps for it).
+  An archived file is visible and downloadable to an administrator only, and restorable.
+- **Who may do what**: anybody holding the `documents` grant on that site uploads and downloads;
+  archive and restore are `requireDmAdmin` on the server. Hiding the buttons is not the control.
+- **The name in the system** (`x-title`) is what the list shows; blank takes the filename without
+  its extension. The original filename is kept and is what a download is called.
+- **Types are judged on the extension against a list** (`ALLOWED_TYPES`); html, svg, scripts and
+  executables are not on it. Downloads are ALWAYS `attachment` with `nosniff` and the content type
+  WE chose, never the sender's, so a stored file cannot run as a page on this origin. Limit 20 MB.
+- **The raw upload skips the JSON parser** in `server/index.ts` (POST to exactly
+  `/api/dutch-miller/documents`); the archive and restore calls under it stay JSON.
+- **Existing roles**: a one-time backfill (marker `roles_grant_documents`) adds `documents` to every
+  role that already opens at least one page. A role with no pages stays empty.
+- `/.well-known/security.txt` is an explicit route in `server/index.ts` (static ignores dot
+  directories); contact from `SECURITY_CONTACT`, expiry is computed.
+- Tests: `scripts/test-documents.ts` (HTTP) and `scripts/test-documents-ui.ts` (browser, needs a
+  build and `STAFF_DOMAINS=example.test`).
+- **NOT done**: no malware scanning (an infected Word file would be stored and handed out as
+  uploaded); download only, no in-page preview; no per-site storage quota; no rename of a file's
+  name after upload.
+
 ## The sign-in page matches MOJO Mission Control
 
 - **`src/components/sign-in.tsx` is a copy of mojomissioncontrol.com's login

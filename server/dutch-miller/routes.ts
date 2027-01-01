@@ -69,6 +69,10 @@ import {
   type DocumentState,
 } from "./business.js";
 import {
+  MAX_DOCUMENT_BYTES as MAX_FILE_BYTES, addDocument, allowedExtensions, archiveDocument,
+  countArchived, documentFile, listDocuments, restoreDocument,
+} from "./documents.js";
+import {
   BLOCK_PAGES, HEIGHTS, PAGE_LABEL, WIDTHS, acknowledgeDrift, adoptFromBase,
   archiveBlock, essentialOn, isBlockPage,
   accountsArranging, baseLayout, itemsFor, itemsOn, layoutDrift, layoutFor, layoutImpact, listBlocks,
@@ -2164,6 +2168,122 @@ dutchMillerRouter.get("/business/document/:id", requirePage("account-registratio
     res.setHeader("content-disposition",
       `inline; filename="${got.filename.replace(/[^\w.-]+/g, "_")}"`);
     res.send(got.bytes);
+  });
+
+/* ------------------------------------------------------------------ *
+ * Documents: each site's own files
+ *
+ * Every route is behind the `documents` grant AND the account the
+ * request resolved to, and the account is part of every lookup in
+ * documents.ts, so another site's id answers as one that never existed.
+ * ARCHIVING and RESTORING need an administrator, judged here on the
+ * server; the page hiding the button is presentation only.
+ * ------------------------------------------------------------------ */
+
+/** A header value the browser percent-encoded, or "" when it will not decode. */
+const headerText = (v: string | undefined): string => {
+  try { return decodeURIComponent(String(v ?? "")); } catch { return ""; }
+};
+
+const mayArchive = async (req: Request, accountId: string): Promise<boolean> =>
+  canAdminister(await dmAccessFor(req.user?.email ?? "", accountId));
+
+dutchMillerRouter.get("/documents", requirePage("documents"),
+  async (req: Request, res: Response) => {
+    const account = accountOf(req, res);
+    if (!account) return;
+    const admin = await mayArchive(req, account.id);
+    const archived = req.query.archived === "1";
+    if (archived && !admin) {
+      denied(req, "archived documents");
+      res.status(403).json({ error: "Only an administrator can see archived files." });
+      return;
+    }
+    res.json({
+      documents: await listDocuments(account.id, archived),
+      archivedCount: admin ? await countArchived(account.id) : 0,
+      canArchive: admin,
+      maxBytes: MAX_FILE_BYTES,
+      extensions: allowedExtensions(),
+    });
+  });
+
+dutchMillerRouter.post("/documents", requirePage("documents"),
+  express.raw({ type: () => true, limit: "21mb" }),
+  async (req: Request, res: Response) => {
+    const account = accountOf(req, res);
+    if (!account) return;
+    const bytes = req.body as Buffer;
+    if (!Buffer.isBuffer(bytes)) { res.status(400).json({ error: "No file arrived." }); return; }
+    const out = await addDocument({
+      accountId: account.id,
+      title: headerText(req.get("x-title")),
+      filename: headerText(req.get("x-filename")),
+      bytes,
+      by: actor(req),
+    });
+    if (!out.ok) { res.status(400).json({ error: out.problem }); return; }
+    await audit({
+      action: "document.uploaded", ...who(req), resource: account.id,
+      detail: `${out.document.title} — ${out.document.filename} (${out.document.sizeBytes} bytes)`,
+    });
+    emitChange("documents");
+    res.json({ document: out.document });
+  });
+
+dutchMillerRouter.get("/documents/:id/file", requirePage("documents"),
+  async (req: Request, res: Response) => {
+    const account = accountOf(req, res);
+    if (!account) return;
+    const got = await documentFile(
+      account.id, String(req.params.id ?? ""), await mayArchive(req, account.id));
+    if (!got) { res.status(404).json({ error: "No such file." }); return; }
+    void audit({
+      action: "document.opened", ...who(req), resource: account.id,
+      detail: `${got.title} — ${got.filename}`,
+    });
+    const safe = got.filename.replace(/[^\w.-]+/g, "_");
+    // Always an attachment, always the type WE chose, never sniffed: a
+    // stored file must not be able to run as a page on this origin.
+    res.setHeader("content-type", got.contentType);
+    res.setHeader("content-disposition",
+      `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(got.filename)}`);
+    res.setHeader("x-content-type-options", "nosniff");
+    res.setHeader("cache-control", "private, no-store");
+    res.send(got.bytes);
+  });
+
+dutchMillerRouter.post("/documents/:id/archive", requirePage("documents"), requireDmAdmin,
+  async (req: Request, res: Response) => {
+    const account = accountOf(req, res);
+    if (!account) return;
+    const out = await archiveDocument({
+      accountId: account.id, id: String(req.params.id ?? ""), by: actor(req),
+      note: String((req.body as { note?: unknown } | undefined)?.note ?? ""),
+    });
+    if (!out.ok) { res.status(out.notFound ? 404 : 400).json({ error: out.problem }); return; }
+    await audit({
+      action: "document.archived", ...who(req), resource: account.id,
+      detail: `${out.document.title} (#${out.document.id}) — ${out.document.archiveNote}`,
+    });
+    emitChange("documents");
+    res.json({ document: out.document });
+  });
+
+dutchMillerRouter.post("/documents/:id/restore", requirePage("documents"), requireDmAdmin,
+  async (req: Request, res: Response) => {
+    const account = accountOf(req, res);
+    if (!account) return;
+    const out = await restoreDocument({
+      accountId: account.id, id: String(req.params.id ?? ""), by: actor(req),
+    });
+    if (!out.ok) { res.status(out.notFound ? 404 : 400).json({ error: out.problem }); return; }
+    await audit({
+      action: "document.restored", ...who(req), resource: account.id,
+      detail: `${out.document.title} (#${out.document.id})`,
+    });
+    emitChange("documents");
+    res.json({ document: out.document });
   });
 
 /* ------------------------------------------------------------------ *
