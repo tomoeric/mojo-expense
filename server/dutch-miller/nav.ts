@@ -80,6 +80,14 @@ export const NAV_PAGES: NavPage[] = [
     parentable: true,
   },
   {
+    key: "documents",
+    label: "Documents",
+    blurb: "Upload, name and download this site's files.",
+    grant: "documents",
+    route: "documents",
+    parentable: true,
+  },
+  {
     key: "rfid-instructions",
     label: "RFID Instructions",
     blurb: "Where the sticker goes on the vehicle, and how to apply it.",
@@ -143,6 +151,10 @@ const BASE: { key: string; parent: string | null; position: number }[] = [
   { key: "member-signups-review", parent: "member-signups", position: 11 },
   { key: "member-signups-add", parent: "member-signups", position: 12 },
   { key: "account-registration", parent: null, position: 20 },
+  // Documents is in the base, so every site has it: the ones that exist
+  // (the insert runs on every boot, ON CONFLICT DO NOTHING) and every
+  // one provisioned later, with nothing to copy per account.
+  { key: "documents", parent: null, position: 25 },
   { key: "rfid-instructions", parent: null, position: 30 },
   { key: "rfid-review", parent: null, position: 40 },
 ];

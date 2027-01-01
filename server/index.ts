@@ -29,6 +29,21 @@ if (env.isProd) app.use(securityHeaders);
 // phone is the one who pays. The live-update stream sets `no-transform`,
 // which this middleware honours, so it is never buffered.
 app.use(compression());
+// RFC 9116. An explicit route, because express.static ignores dot-directories
+// and the catch-all below would answer this path with the app's index page.
+// The expiry is computed, so the file never goes stale while the app runs.
+app.get("/.well-known/security.txt", (_req, res) => {
+  const expires = new Date(Date.now() + 180 * 24 * 3600 * 1000).toISOString();
+  // SECURITY_CONTACT, else the first pinned account administrator. No address
+  // is written into the code; with neither set there is nobody to name, so
+  // the path answers 404 rather than publishing a contact nobody chose.
+  const contact = (process.env.SECURITY_CONTACT
+    ?? (process.env.DM_SUPER_ADMINS ?? "").split(/[,;\s]+/)[0] ?? "").trim();
+  if (!contact) { res.status(404).type("text/plain").send("Not found\n"); return; }
+  res.type("text/plain; charset=utf-8").send(
+    `Contact: mailto:${contact}\n`
+    + `Expires: ${expires}\nPreferred-Languages: en\n`);
+});
 // JSON parsing must not touch the two raw-body uploads: an RFID file and a
 // proof-of-business document are not JSON, and the raw parser downstream
 // needs the body untouched.
@@ -36,6 +51,9 @@ app.use((req, res, next) =>
   req.path === "/api/dutch-miller/rfid/upload"
   || req.path === "/api/dutch-miller/signups/bulk/check"
   || req.path === "/api/dutch-miller/business/document"
+  // A Documents upload is the file itself. Only the POST to exactly this
+  // path; the archive and restore calls under it are ordinary JSON.
+  || (req.method === "POST" && req.path === "/api/dutch-miller/documents")
     ? next()
     : express.json({ limit: "1mb" })(req, res, next),
 );

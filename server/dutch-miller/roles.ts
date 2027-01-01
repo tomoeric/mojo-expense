@@ -151,6 +151,22 @@ UPDATE dm_roles
  WHERE pages ? 'member-signups' AND NOT (pages ? 'member-signups-add');
 `;
 
+/*
+ * Documents is a new grant, and the owner's rule for it is that the
+ * partners' people and MOJO's own can upload to their site. Every role
+ * that already opens at least one page therefore gets it, once. A role
+ * with NO pages stays empty: that is somebody's deliberate "no access"
+ * and a new page must not widen it. Behind a marker row for the same
+ * reason as the split above: an administrator who later removes
+ * Documents from a role must not find it back after a restart.
+ */
+const DOCUMENTS_MARK = "roles_grant_documents";
+const BACKFILL_DOCUMENTS = `
+UPDATE dm_roles
+   SET pages = pages || '["documents"]'::jsonb
+ WHERE jsonb_array_length(pages) > 0 AND NOT (pages ? 'documents');
+`;
+
 /**
  * The two that must always exist.
  *
@@ -204,6 +220,14 @@ const ensure = (): Promise<void> =>
         // module's schema has not been applied yet.
         `INSERT INTO dm_settings (key, value, updated_by) VALUES ($1, 'true', 'system')
          ON CONFLICT DO NOTHING`, [SPLIT_MARK]);
+    }
+    const docsDone = await db().query(
+      "SELECT 1 FROM dm_settings WHERE key = $1", [DOCUMENTS_MARK]).catch(() => null);
+    if (docsDone && docsDone.rowCount === 0) {
+      await db().query(BACKFILL_DOCUMENTS);
+      await db().query(
+        `INSERT INTO dm_settings (key, value, updated_by) VALUES ($1, 'true', 'system')
+         ON CONFLICT DO NOTHING`, [DOCUMENTS_MARK]);
     }
   }));
 

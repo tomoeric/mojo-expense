@@ -67,6 +67,16 @@ export const DM_GRANTS = [
     label: "Account Registration",
     blurb: "The partner's business details, verification and agreement.",
   },
+  {
+    /*
+     * Each site's own files. Uploading and downloading is this grant;
+     * archiving and restoring is NOT, it is administering, so a role
+     * that may upload can never make a file disappear from the list.
+     */
+    key: "documents",
+    label: "Documents",
+    blurb: "Upload, name and download this site's files.",
+  },
 ] as const;
 
 export type DmPageKey = (typeof DM_GRANTS)[number]["key"];

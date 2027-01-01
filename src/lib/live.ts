@@ -25,6 +25,7 @@ const AFFECTS: Record<string, string[][]> = {
   users: [["dm-users"], ["dm-people"], ["dm-me"]],
   roles: [["dm-roles"], ["dm-users"], ["dm-people"], ["dm-me"]],
   settings: [["dm-notify"]],
+  documents: [["dm-documents"]],
 };
 
 export function useLiveUpdates(enabled: boolean): void {
